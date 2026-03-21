@@ -1,0 +1,18 @@
+# AgenticBench Configuration Example
+
+framework: autogen
+model: gpt-4
+temperature: 0.7
+max_iterations: 10
+timeout: 300
+num_trials: 3
+energy_backend: rapl
+
+# API Configuration
+api_key: YOUR_API_KEY_HERE
+
+# Tools available to agent
+tools:
+  - wikipedia_search
+  - wikipedia_lookup
+  - python_calculator
