@@ -1,88 +1,104 @@
-"""Energy profiling using Perun"""
+"""Energy profiling utilities with a conservative fallback path."""
+from __future__ import annotations
+
 import logging
-from typing import Optional
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
 from .models import EnergyMetrics
 
 logger = logging.getLogger(__name__)
 
+
 class EnergyProfiler:
-    """Wrapper around Perun for energy measurement"""
-    
-    def __init__(self, backend: str = 'rapl'):
+    """Wrapper around Perun for energy measurement."""
+
+    def __init__(self, backend: str = "rapl"):
         self.backend = backend
-        self.monitor = None
-        self._validate_backend()
-        
-    def _validate_backend(self):
-        """Validate energy measurement backend availability"""
-        if self.backend == 'rapl':
-            try:
-                with open('/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj', 'r') as f:
-                    f.read()
+        self.monitor: Any = None
+        self.backend_available = self._validate_backend()
+
+    def _validate_backend(self) -> bool:
+        if self.backend == "rapl":
+            rapl_file = Path("/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj")
+            if rapl_file.exists():
                 logger.info("RAPL backend available")
-            except (FileNotFoundError, PermissionError):
-                logger.warning("RAPL not available, energy measurements may be limited")
-        elif self.backend == 'nvidia-smi':
-            import subprocess
+                return True
+            logger.warning("RAPL backend unavailable; using fallback energy estimation unless Perun supplies data")
+            return False
+
+        if self.backend == "nvidia-smi":
             try:
-                subprocess.run(['nvidia-smi'], capture_output=True, check=True)
-                logger.info("NVIDIA SMI backend available")
-            except (FileNotFoundError, subprocess.CalledProcessError):
-                logger.warning("NVIDIA SMI not available")
-    
-    def start(self):
-        """Start energy monitoring"""
+                subprocess.run(["nvidia-smi"], capture_output=True, check=True)
+                logger.info("nvidia-smi backend available")
+                return True
+            except Exception:
+                logger.warning("nvidia-smi backend unavailable; using fallback energy estimation unless Perun supplies data")
+                return False
+
+        logger.warning("Unknown backend '%s'; using fallback energy estimation unless Perun supplies data", self.backend)
+        return False
+
+    def start(self) -> None:
         try:
             import perun
+
             self.monitor = perun.monitor()
             self.monitor.start()
-            logger.info("Energy monitoring started")
+            logger.info("Energy monitoring started with Perun")
         except ImportError:
-            logger.warning("Perun not installed, using fallback measurement")
-            self.monitor = FallbackMonitor()
+            logger.warning("Perun not installed; using fallback energy estimation")
+            self.monitor = FallbackMonitor(self.backend)
             self.monitor.start()
-    
+
     def stop(self) -> EnergyMetrics:
-        """Stop monitoring and return energy data"""
         if self.monitor is None:
-            raise RuntimeError("Monitor not started")
-        
+            raise RuntimeError("Energy profiler was not started")
         raw_data = self.monitor.stop()
         return self._parse_energy_data(raw_data)
-    
-    def _parse_energy_data(self, raw_data) -> EnergyMetrics:
-        """Parse Perun output into structured metrics"""
+
+    def _parse_energy_data(self, raw_data: Any) -> EnergyMetrics:
+        if isinstance(raw_data, EnergyMetrics):
+            return raw_data
+
         if isinstance(raw_data, dict):
             return EnergyMetrics(
-                total_energy_j=raw_data.get('total_energy', 0.0),
-                avg_power_w=raw_data.get('avg_power', 0.0),
-                peak_power_w=raw_data.get('peak_power', 0.0),
-                cpu_energy_j=raw_data.get('cpu_energy', 0.0),
-                gpu_energy_j=raw_data.get('gpu_energy', 0.0),
-                memory_energy_j=raw_data.get('memory_energy', 0.0)
+                total_energy_j=float(raw_data.get("total_energy", raw_data.get("total_energy_j", 0.0))),
+                avg_power_w=float(raw_data.get("avg_power", raw_data.get("avg_power_w", 0.0))),
+                peak_power_w=float(raw_data.get("peak_power", raw_data.get("peak_power_w", 0.0))),
+                cpu_energy_j=float(raw_data.get("cpu_energy", raw_data.get("cpu_energy_j", 0.0))),
+                gpu_energy_j=float(raw_data.get("gpu_energy", raw_data.get("gpu_energy_j", 0.0))),
+                memory_energy_j=float(raw_data.get("memory_energy", raw_data.get("memory_energy_j", 0.0))),
+                backend=str(raw_data.get("backend", self.backend)),
+                is_estimated=bool(raw_data.get("is_estimated", False)),
             )
-        return EnergyMetrics(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+        return EnergyMetrics(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, backend=self.backend, is_estimated=True)
+
 
 class FallbackMonitor:
-    """Fallback monitor when Perun is not available"""
-    
-    def __init__(self):
-        self.start_time = None
-    
-    def start(self):
-        import time
+    """Fallback monitor when Perun is not available."""
+
+    def __init__(self, backend: str):
+        self.backend = backend
+        self.start_time: float | None = None
+
+    def start(self) -> None:
         self.start_time = time.time()
-    
-    def stop(self):
-        import time
-        duration = time.time() - self.start_time
-        # Rough estimate: 100W average power
-        estimated_energy = duration * 100.0
+
+    def stop(self) -> dict:
+        duration = time.time() - (self.start_time or time.time())
+        estimated_power = 100.0
+        estimated_energy = duration * estimated_power
         return {
-            'total_energy': estimated_energy,
-            'avg_power': 100.0,
-            'peak_power': 150.0,
-            'cpu_energy': estimated_energy * 0.6,
-            'gpu_energy': estimated_energy * 0.3,
-            'memory_energy': estimated_energy * 0.1
+            "total_energy": estimated_energy,
+            "avg_power": estimated_power,
+            "peak_power": estimated_power * 1.5,
+            "cpu_energy": estimated_energy * 0.6,
+            "gpu_energy": estimated_energy * 0.3,
+            "memory_energy": estimated_energy * 0.1,
+            "backend": self.backend,
+            "is_estimated": True,
         }

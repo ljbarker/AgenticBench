@@ -1,453 +1,201 @@
 # AgenticBench Setup Guide
 
-This document provides detailed instructions for setting up AgenticBench, including data downloads, dependencies, model configuration, and system requirements.
+## Purpose
 
-## Table of Contents
+This guide describes the setup required for the current AgenticBench implementation. It is focused on the code in this repository, not on planned future features.
 
-1. [System Requirements](#system-requirements)
-2. [Python Environment Setup](#python-environment-setup)
-3. [Data Downloads](#data-downloads)
-4. [Model Configuration](#model-configuration)
-5. [Energy Profiling Setup](#energy-profiling-setup)
-6. [External Code Dependencies](#external-code-dependencies)
-7. [Verification](#verification)
+## 1. Prerequisites
 
----
+Minimum:
 
-## 1. System Requirements
-
-### Hardware Requirements
-
-**Minimum (Development & Testing):**
-- CPU: Intel Core i7 or AMD Ryzen 7 (with RAPL support for energy measurement)
-- RAM: 16GB
-- Storage: 100GB SSD
-- GPU: Optional, but recommended (NVIDIA GPU with CUDA support)
-
-**Recommended (Full Experiments):**
-- CPU: Intel Xeon or AMD EPYC with RAPL support
-- RAM: 64GB+ (128GB for large models)
-- Storage: 500GB+ NVMe SSD
-- GPU: NVIDIA A100 40GB or equivalent
-
-### Operating System
-
-- **Linux**: Ubuntu 20.04+ (recommended for Perun energy profiling)
-- **Windows**: Windows 10/11 (limited energy profiling support)
-- **macOS**: macOS 11+ (limited energy profiling support)
-
-### Software Prerequisites
-
-- Python 3.10 or higher
+- Python 3.10+
 - Git
-- CUDA 11.8+ (if using GPU)
-- Docker (optional, for isolated environments)
+- enough disk space for your chosen datasets and result files
 
----
+Recommended for fuller experiments:
 
-## 2. Python Environment Setup
+- Linux if you want the best chance of hardware-backed energy measurement
+- NVIDIA GPU if you plan to run local models
+- a dedicated virtual environment
 
-### Step 1: Create Virtual Environment
+## 2. Install dependencies
 
-```bash
-# Using venv
-python -m venv agenticbench_env
-source agenticbench_env/bin/activate  # Linux/macOS
-# OR
-agenticbench_env\Scripts\activate  # Windows
+### Windows PowerShell
 
-# Using conda (alternative)
-conda create -n agenticbench python=3.10
-conda activate agenticbench
-```
-
-### Step 2: Install Dependencies
-
-```bash
-# Install core dependencies
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install --upgrade pip
 pip install -r requirements.txt
-
-# Install PyTorch with CUDA support (if using GPU)
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
-
-# Install Perun for energy profiling
-pip install perun
 ```
 
-### Step 3: Verify Installation
+### Linux or macOS
 
 ```bash
-python -c "import torch; print(f'PyTorch: {torch.__version__}')"
-python -c "import autogen; print('AutoGen installed')"
-python -c "import langchain; print('LangChain installed')"
+python -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
 ```
 
----
+Notes:
 
-## 3. Data Downloads
+- `perun` is used when available for energy monitoring
+- `nvidia-ml-py3` is included for optional GPU telemetry integrations
+- LangChain and AutoGen dependencies are both installed by default because the harness supports both adapters
 
-### HotpotQA Dataset
+## 3. Configure model access
 
-**Source:** https://hotpotqa.github.io/
+The config file supports either an inline API key or an environment variable.
 
-```bash
-# Create data directory
-mkdir -p data/hotpotqa
+### Environment variable
 
-# Download HotpotQA dataset
-cd data/hotpotqa
-wget http://curtis.ml.cmu.edu/datasets/hotpot/hotpot_train_v1.1.json
-wget http://curtis.ml.cmu.edu/datasets/hotpot/hotpot_dev_distractor_v1.json
-
-# Rename for consistency
-mv hotpot_dev_distractor_v1.json hotpotqa_test.json
-mv hotpot_train_v1.1.json hotpotqa_train.json
-cd ../..
+```powershell
+$env:OPENAI_API_KEY="your-key"
 ```
 
-**Dataset Size:** ~500MB  
-**Format:** JSON with question, answer, and supporting facts
+### Config file
 
-### MATH Dataset
+Copy the example and edit it:
 
-**Source:** https://github.com/hendrycks/math
-
-```bash
-# Create data directory
-mkdir -p data/math
-
-# Clone MATH dataset
-cd data/math
-git clone https://github.com/hendrycks/math.git
-cd math
-
-# Convert to JSONL format (you'll need to write a conversion script)
-# The dataset comes in LaTeX format, needs preprocessing
-cd ../../..
+```powershell
+Copy-Item configs\example_config.yaml configs\my_config.yaml
 ```
 
-**Dataset Size:** ~200MB  
-**Format:** LaTeX problems with solutions
+Fields you are most likely to change:
 
-**Preprocessing Required:** Convert LaTeX to plain text format
+- `model`
+- `framework`
+- `num_trials`
+- `task_limit`
+- `task_shuffle`
+- `tools`
+- `benchmark_options`
 
-### HumanEval Dataset
+## 4. Prepare benchmark data
 
-**Source:** https://github.com/openai/human-eval
+AgenticBench expects a benchmark-specific file under the root passed to `--data-path`.
 
-```bash
-# Create data directory
-mkdir -p data/humaneval
+### HotpotQA
 
-# Download HumanEval
-cd data/humaneval
-wget https://github.com/openai/human-eval/raw/master/data/HumanEval.jsonl.gz
-gunzip HumanEval.jsonl.gz
-mv HumanEval.jsonl humaneval_test.jsonl
-cd ../..
+Expected file names checked by the harness:
+
+- `hotpotqa_test.json`
+- `hotpot_dev_distractor_v1.json`
+- `hotpotqa_<subset>.json`
+
+Recommended location:
+
+```text
+data/hotpotqa/hotpotqa_test.json
 ```
 
-**Dataset Size:** ~2MB  
-**Format:** JSONL with function signatures and test cases
+### MATH
 
-### WebShop Dataset (Optional)
+Expected file names checked by the harness:
 
-**Source:** https://github.com/princeton-nlp/WebShop
+- `math_test.jsonl`
+- `math_<subset>.jsonl`
 
-```bash
-mkdir -p data/webshop
-cd data/webshop
-# Follow instructions at: https://github.com/princeton-nlp/WebShop
-# Requires setting up WebShop environment
-cd ../..
+Recommended location:
+
+```text
+data/math/math_test.jsonl
 ```
 
-**Note:** WebShop requires additional setup including a web server
+### HumanEval
 
----
+Expected file names checked by the harness:
 
-## 4. Model Configuration
+- `humaneval_test.jsonl`
+- `HumanEval.jsonl`
+- `humaneval_<subset>.jsonl`
 
-### OpenAI API Setup
+Recommended location:
 
-1. **Get API Key:**
-   - Sign up at https://platform.openai.com/
-   - Navigate to API Keys section
-   - Create new secret key
-
-2. **Configure API Key:**
-
-```bash
-# Option 1: Environment variable
-export OPENAI_API_KEY='your-api-key-here'
-
-# Option 2: In config file
-cp configs/example_config.yaml configs/my_config.yaml
-# Edit my_config.yaml and add your API key
+```text
+data/humaneval/humaneval_test.jsonl
 ```
 
-3. **Supported Models:**
-   - GPT-4: `gpt-4` (recommended for best performance)
-   - GPT-4 Turbo: `gpt-4-turbo-preview`
-   - GPT-3.5: `gpt-3.5-turbo` (faster, cheaper)
+## 5. Energy profiling setup
 
-### Local Model Setup (Alternative)
+### Best case: Linux + supported counters
 
-For running models locally without API costs:
+If Perun and the relevant hardware counters are available, the harness will use them.
 
-```bash
-# Install vLLM for efficient inference
-pip install vllm
+### Fallback mode
 
-# Download a model (example: Llama-2-7B)
-# Models will be cached in ~/.cache/huggingface/
+If Perun is missing or the backend is unavailable, AgenticBench falls back to a conservative estimated-energy path and records that the reading was estimated.
+
+This means:
+
+- the run still completes
+- energy comparisons are weaker than hardware-backed measurements
+- the estimated status is stored in the database and should be reported in analysis
+
+## 6. Run the harness
+
+### Example: HotpotQA with AutoGen
+
+```powershell
+python scripts\run_experiments.py `
+  --config configs\my_config.yaml `
+  --benchmark hotpotqa `
+  --framework autogen `
+  --data-path .\data\hotpotqa `
+  --subset test `
+  --db-path results\experiments.db
 ```
 
-**Recommended Local Models:**
-- Llama-2-7B-chat: `meta-llama/Llama-2-7b-chat-hf`
-- Mistral-7B: `mistralai/Mistral-7B-Instruct-v0.1`
-- CodeLlama-7B: `codellama/CodeLlama-7b-Instruct-hf`
+### Example: MATH with LangChain
 
-**Note:** Local models require significant GPU memory (16GB+ for 7B models)
-
-### Model Configuration File
-
-Edit `configs/my_config.yaml`:
-
-```yaml
-framework: autogen  # or langchain
-model: gpt-4  # or local model path
-temperature: 0.7
-max_iterations: 10
-timeout: 300
-num_trials: 3
-energy_backend: rapl
-
-api_key: YOUR_API_KEY_HERE  # or set via environment variable
-
-tools:
-  - wikipedia_search
-  - wikipedia_lookup
-  - python_calculator
+```powershell
+python scripts\run_experiments.py `
+  --config configs\my_config.yaml `
+  --benchmark math `
+  --framework langchain `
+  --data-path .\data\math `
+  --subset test
 ```
 
----
+## 7. Analyze stored results
 
-## 5. Energy Profiling Setup
+List experiment summaries:
 
-### Linux (RAPL - Recommended)
-
-**Check RAPL Availability:**
-
-```bash
-# Check if RAPL is available
-ls /sys/class/powercap/intel-rapl/
-
-# If available, you should see directories like intel-rapl:0
+```powershell
+python scripts\analyze_results.py --db-path results\experiments.db
 ```
 
-**Grant Permissions:**
+Inspect a specific experiment:
 
-```bash
-# Option 1: Run with sudo (not recommended for production)
-sudo python scripts/run_experiments.py ...
-
-# Option 2: Grant read permissions (recommended)
-sudo chmod -R a+r /sys/class/powercap/intel-rapl/
+```powershell
+python scripts\analyze_results.py `
+  --db-path results\experiments.db `
+  --experiment-id <experiment_id>
 ```
 
-**Install Perun:**
+If enough runs exist, the script also writes a Pareto frontier plot into `results/plots/`.
 
-```bash
-pip install perun
+## 8. Verification checklist
 
-# Verify installation
-perun --version
-```
+You have a valid setup when all of the following are true:
 
-### NVIDIA GPU Energy Monitoring
+- `pip install -r requirements.txt` completes successfully
+- the selected benchmark data file is present under your chosen `--data-path`
+- `scripts/run_experiments.py` creates rows in `results/experiments.db`
+- `scripts/analyze_results.py` lists those runs
+- the experiment record shows whether energy was estimated or hardware-backed
 
-**Install NVIDIA Management Library:**
+## 9. Known limitations you should report honestly
 
-```bash
-# Usually comes with NVIDIA drivers
-nvidia-smi
+The current implementation should be described as a modular research harness, not a fully mature public benchmark platform.
 
-# Install Python bindings
-pip install nvidia-ml-py3
-```
+Report these limitations when using it:
 
-### Windows/macOS (Limited Support)
+- no private held-out split or contamination mitigation workflow yet
+- no trivial baseline, human baseline, or oracle solver baseline yet
+- HumanEval uses direct execution and is not sandboxed
+- default tool implementations are simple local stubs, not benchmark-faithful environments
+- only a minimal unit-test scaffold is present today
 
-Energy profiling on Windows/macOS is limited. The framework will use fallback estimation:
-
-```bash
-# Framework will automatically detect and use fallback
-# Estimates based on typical power consumption
-```
-
-**Alternative:** Use Intel Power Gadget (Windows/macOS)
-- Download: https://www.intel.com/content/www/us/en/developer/articles/tool/power-gadget.html
-
----
-
-## 6. External Code Dependencies
-
-### From Research Repositories
-
-#### 1. SAILResearch/replication-25-agent-testing
-
-**Purpose:** Test application repository list and testing patterns
-
-```bash
-mkdir -p external/sail-research
-cd external/sail-research
-git clone https://github.com/SAILResearch/replication-25-agent-testing.git
-cd ../..
-```
-
-**Files Needed:**
-- `data/repositories.csv` - List of 225+ agent repositories
-- Test categorization framework
-
-#### 2. invariantlabs-ai/testing
-
-**Purpose:** Trace API and assertion library
-
-```bash
-mkdir -p external/invariant-labs
-cd external/invariant-labs
-git clone https://github.com/invariantlabs-ai/testing.git
-cd ../..
-
-# Install as package
-pip install -e external/invariant-labs/testing
-```
-
-**Usage:** Import in validation code:
-```python
-from invariant_testing.testing import Trace, assert_equals
-```
-
-#### 3. uiuc-kang-lab/agentic-benchmarks
-
-**Purpose:** ABC (Agentic Benchmark Checklist) validation
-
-```bash
-mkdir -p external/uiuc-kang-lab
-cd external/uiuc-kang-lab
-git clone https://github.com/uiuc-kang-lab/agentic-benchmarks.git
-cd ../..
-```
-
-**Files Needed:**
-- Benchmark validation framework
-- Task validity assessment tools
-
----
-
-## 7. Verification
-
-### Run Test Suite
-
-```bash
-# Run unit tests
-pytest tests/unit/ -v
-
-# Run integration tests (requires API key)
-pytest tests/integration/ -v
-```
-
-### Run Sample Experiment
-
-```bash
-# Create a small test dataset
-mkdir -p data/hotpotqa
-echo '[{"_id": "test1", "question": "What is 2+2?", "answer": "4"}]' > data/hotpotqa/hotpotqa_test.json
-
-# Run experiment
-python scripts/run_experiments.py \
-    --config configs/my_config.yaml \
-    --benchmark hotpotqa \
-    --framework autogen \
-    --data-path ./data
-```
-
-### Verify Energy Profiling
-
-```bash
-# Test energy profiling
-python -c "
-from core.energy_profiler import EnergyProfiler
-import time
-
-profiler = EnergyProfiler()
-profiler.start()
-time.sleep(2)
-metrics = profiler.stop()
-print(f'Energy consumed: {metrics.total_energy_j:.2f} J')
-print(f'Average power: {metrics.avg_power_w:.2f} W')
-"
-```
-
----
-
-## Troubleshooting
-
-### Issue: RAPL Permission Denied
-
-**Solution:**
-```bash
-sudo chmod -R a+r /sys/class/powercap/intel-rapl/
-```
-
-### Issue: CUDA Out of Memory
-
-**Solution:**
-- Use smaller models (7B instead of 70B)
-- Reduce batch size
-- Use model quantization (8-bit or 4-bit)
-
-### Issue: API Rate Limits
-
-**Solution:**
-- Add delays between requests
-- Use exponential backoff
-- Consider local models
-
-### Issue: Missing Dependencies
-
-**Solution:**
-```bash
-pip install --upgrade -r requirements.txt
-```
-
----
-
-## Next Steps
-
-1. **Configure your experiment:** Edit `configs/my_config.yaml`
-2. **Download datasets:** Follow Section 3
-3. **Run first experiment:** Use the sample command in Section 7
-4. **Analyze results:** Use `scripts/analyze_results.py`
-5. **Generate visualizations:** Results saved in `results/plots/`
-
----
-
-## Additional Resources
-
-- **Perun Documentation:** https://github.com/Helmholtz-AI-Energy/perun
-- **AutoGen Documentation:** https://microsoft.github.io/autogen/
-- **LangChain Documentation:** https://python.langchain.com/
-- **HotpotQA Paper:** https://arxiv.org/abs/1809.09600
-- **MATH Dataset Paper:** https://arxiv.org/abs/2103.03874
-- **HumanEval Paper:** https://arxiv.org/abs/2107.03374
-
----
-
-## Support
-
-For issues and questions:
-- Open an issue on GitHub
-- Contact: lbarker@calpoly.edu
-- Advisor: Dr. Franz Kurfess (fkurfess@calpoly.edu)
+Those limitations matter because benchmark best-practice guidance stresses open harnesses, flaw disclosure, baseline reporting, and careful outcome validity.

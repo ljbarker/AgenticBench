@@ -1,57 +1,48 @@
-# AgenticBench: Comprehensive Testing Framework
+# AgenticBench
 
-A unified testing framework for evaluating performance and energy consumption of modern agentic AI systems.
+AgenticBench is a modular research harness for evaluating agentic systems across benchmark tasks while collecting latency, token, tool-use, and energy signals.
 
-## Features
+## Current capabilities
 
-- **Energy Profiling**: Integration with Perun for hardware-agnostic energy measurement
-- **Multi-Framework Support**: AutoGen and LangChain adapters
-- **Benchmark Suite**: HotpotQA, MATH, HumanEval, and more
-- **Statistical Analysis**: Performance-energy trade-off analysis
-- **Visualization**: Publication-quality plots and reports
+- registry-based benchmark and framework selection
+- benchmark-owned task evaluation logic
+- multi-trial execution with aggregate metrics
+- SQLite persistence for experiments, trials, and task traces
+- basic analysis and Pareto plotting from stored runs
 
-## Project Structure
+## Included benchmarks
 
-```
-AgenticBench/
-├── core/                    # Core framework logic
-├── frameworks/              # Agent framework adapters
-├── benchmarks/              # Benchmark suite modules
-├── utils/                   # Utility functions
-├── analysis/                # Post-processing tools
-├── tests/                   # Unit + integration tests
-├── data/                    # Benchmark datasets
-├── configs/                 # Configuration files
-├── results/                 # Experiment results
-└── scripts/                 # Execution scripts
-```
+- HotpotQA
+- MATH
+- HumanEval
 
-## Quick Start
+## Included framework adapters
 
-See SETUP.md for detailed setup instructions.
+- AutoGen
+- LangChain
 
-## Usage
+## Quick start
 
-```bash
-python scripts/run_experiments.py \
-    --config configs/example_config.yaml \
-    --benchmark hotpotqa \
-    --framework autogen \
-    --data-path ./data
+```powershell
+python scripts\run_experiments.py `
+  --config configs\example_config.yaml `
+  --benchmark hotpotqa `
+  --framework autogen `
+  --data-path .\data\hotpotqa
 ```
 
-## License
+Then inspect results:
 
-MIT License
-
-## Citation
-
-If you use AgenticBench in your research, please cite:
-
+```powershell
+python scripts\analyze_results.py --db-path results\experiments.db
 ```
-@misc{agenticbench2026,
-  title={AgenticBench: Comprehensive Testing Framework for Agentic AI Systems},
-  author={Barker, Logan},
-  year={2026}
-}
-```
+
+## Important limitations
+
+- tool integrations are lightweight by default
+- energy may be estimated if hardware-backed measurement is unavailable
+- HumanEval execution is not sandboxed
+- no built-in trivial, oracle, or human baselines yet
+- no held-out contamination-resistant evaluation split yet
+
+See `SETUP.md`, `QUICKSTART.md`, `COMPLETE_GUIDE.md`, and `IMPLEMENTATION_SUMMARY.md` for the current state of the project.

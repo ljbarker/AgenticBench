@@ -1,7 +1,32 @@
-"""Benchmark suite modules"""
+"""Benchmark suite modules."""
+from typing import Dict, Type
+
 from .base_benchmark import BaseBenchmark
 from .hotpotqa import HotpotQABenchmark
-from .math import MATHBenchmark
 from .humaneval import HumanEvalBenchmark
+from .math import MATHBenchmark
 
-__all__ = ['BaseBenchmark', 'HotpotQABenchmark', 'MATHBenchmark', 'HumanEvalBenchmark']
+BENCHMARK_REGISTRY: Dict[str, Type[BaseBenchmark]] = {
+    "hotpotqa": HotpotQABenchmark,
+    "math": MATHBenchmark,
+    "humaneval": HumanEvalBenchmark,
+}
+
+
+def get_benchmark_class(name: str) -> Type[BaseBenchmark]:
+    """Return the benchmark class registered for a benchmark name."""
+    try:
+        return BENCHMARK_REGISTRY[name]
+    except KeyError as exc:
+        available = ", ".join(sorted(BENCHMARK_REGISTRY))
+        raise ValueError(f"Unknown benchmark '{name}'. Available benchmarks: {available}") from exc
+
+
+__all__ = [
+    "BaseBenchmark",
+    "HotpotQABenchmark",
+    "MATHBenchmark",
+    "HumanEvalBenchmark",
+    "BENCHMARK_REGISTRY",
+    "get_benchmark_class",
+]

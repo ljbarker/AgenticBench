@@ -1,72 +1,92 @@
-"""Statistical analysis of benchmark results"""
-from typing import List, Dict, Tuple
+"""Statistical analysis of benchmark results."""
+from __future__ import annotations
+
+from statistics import mean, pstdev
+from typing import Dict, List, Sequence, Tuple
+
 import numpy as np
 from scipy import stats
-from .models import BenchmarkMetrics, BenchmarkResult
+
+from .models import BenchmarkMetrics, BenchmarkResult, TrialResult
+
 
 class ResultAnalyzer:
-    """Perform statistical analysis on benchmark results"""
-    
-    def analyze_tradeoffs(self, results: List[BenchmarkMetrics]) -> Dict:
-        """Analyze performance-energy trade-offs"""
-        accuracies = [r.accuracy for r in results]
-        energies = [r.total_energy_j for r in results]
-        latencies = [r.avg_latency for r in results]
-        
-        return {
-            'pareto_frontier': self._compute_pareto_frontier(energies, accuracies),
-            'accuracy_energy_correlation': np.corrcoef(accuracies, energies)[0, 1],
-            'accuracy_latency_correlation': np.corrcoef(accuracies, latencies)[0, 1],
-            'efficiency_scores': [r.performance_energy_ratio for r in results]
-        }
-    
-    def test_significance(self, baseline: BenchmarkMetrics, treatment: BenchmarkMetrics) -> Dict:
-        """Perform statistical significance tests"""
-        # Placeholder for actual statistical tests
-        return {
-            'accuracy_diff': treatment.accuracy - baseline.accuracy,
-            'energy_diff': treatment.total_energy_j - baseline.total_energy_j,
-            'efficiency_diff': treatment.performance_energy_ratio - baseline.performance_energy_ratio
-        }
-    
-    def _compute_pareto_frontier(self, x_values: List[float], y_values: List[float]) -> List[Tuple[float, float]]:
-        """Compute Pareto frontier (minimize x, maximize y)"""
-        points = list(zip(x_values, y_values))
-        points.sort()
-        
-        pareto = []
-        max_y = float('-inf')
-        
-        for x, y in points:
-            if y > max_y:
-                pareto.append((x, y))
-                max_y = y
-        
-        return pareto
-    
-    def compute_summary_statistics(self, results: List[BenchmarkResult]) -> Dict:
-        """Compute summary statistics across multiple experiments"""
-        accuracies = [r.metrics.accuracy for r in results]
-        energies = [r.metrics.total_energy_j for r in results]
-        latencies = [r.metrics.avg_latency for r in results]
-        
-        return {
-            'accuracy': {
-                'mean': np.mean(accuracies),
-                'std': np.std(accuracies),
-                'min': np.min(accuracies),
-                'max': np.max(accuracies)
-            },
-            'energy': {
-                'mean': np.mean(energies),
-                'std': np.std(energies),
-                'min': np.min(energies),
-                'max': np.max(energies)
-            },
-            'latency': {
-                'mean': np.mean(latencies),
-                'std': np.std(latencies),
-                'min': np.min(latencies),
-                'max': np.max(latencies)
+    """Perform statistical analysis on benchmark results."""
+
+    def analyze_tradeoffs(self, results: Sequence[BenchmarkMetrics]) -> Dict[str, object]:
+        if not results:
+            return {
+                "pareto_frontier": [],
+                "accuracy_energy_correlation": None,
+                "accuracy_latency_correlation": None,
+                "efficiency_scores": [],
             }
+
+        accuracies = [result.avg_score for result in results]
+        energies = [result.total_energy_j for result in results]
+        latencies = [result.avg_latency for result in results]
+
+        return {
+            "pareto_frontier": self._compute_pareto_frontier(energies, accuracies),
+            "accuracy_energy_correlation": self._safe_correlation(accuracies, energies),
+            "accuracy_latency_correlation": self._safe_correlation(accuracies, latencies),
+            "efficiency_scores": [result.performance_energy_ratio for result in results],
+        }
+
+    def compare_results(self, baseline: BenchmarkResult, treatment: BenchmarkResult) -> Dict[str, object]:
+        baseline_scores = [trial.metrics.avg_score for trial in baseline.trial_results]
+        treatment_scores = [trial.metrics.avg_score for trial in treatment.trial_results]
+        baseline_energy = [trial.metrics.total_energy_j for trial in baseline.trial_results]
+        treatment_energy = [trial.metrics.total_energy_j for trial in treatment.trial_results]
+
+        return {
+            "accuracy_diff": treatment.metrics.avg_score - baseline.metrics.avg_score,
+            "energy_diff": treatment.metrics.total_energy_j - baseline.metrics.total_energy_j,
+            "latency_diff": treatment.metrics.avg_latency - baseline.metrics.avg_latency,
+            "score_t_test_pvalue": self._t_test_pvalue(baseline_scores, treatment_scores),
+            "energy_t_test_pvalue": self._t_test_pvalue(baseline_energy, treatment_energy),
+        }
+
+    def compute_summary_statistics(self, results: Sequence[BenchmarkResult]) -> Dict[str, Dict[str, float]]:
+        if not results:
+            return {}
+
+        accuracies = [result.metrics.avg_score for result in results]
+        energies = [result.metrics.total_energy_j for result in results]
+        latencies = [result.metrics.avg_latency for result in results]
+
+        return {
+            "accuracy": self._summary(accuracies),
+            "energy": self._summary(energies),
+            "latency": self._summary(latencies),
+        }
+
+    def _compute_pareto_frontier(self, x_values: Sequence[float], y_values: Sequence[float]) -> List[Tuple[float, float]]:
+        points = sorted(zip(x_values, y_values), key=lambda item: item[0])
+        frontier: List[Tuple[float, float]] = []
+        best_y = float("-inf")
+        for x_value, y_value in points:
+            if y_value > best_y:
+                frontier.append((x_value, y_value))
+                best_y = y_value
+        return frontier
+
+    def _safe_correlation(self, xs: Sequence[float], ys: Sequence[float]) -> float | None:
+        if len(xs) < 2 or len(ys) < 2:
+            return None
+        if len(set(xs)) == 1 or len(set(ys)) == 1:
+            return None
+        return float(np.corrcoef(xs, ys)[0, 1])
+
+    def _t_test_pvalue(self, xs: Sequence[float], ys: Sequence[float]) -> float | None:
+        if len(xs) < 2 or len(ys) < 2:
+            return None
+        return float(stats.ttest_ind(xs, ys, equal_var=False).pvalue)
+
+    def _summary(self, values: Sequence[float]) -> Dict[str, float]:
+        return {
+            "mean": mean(values),
+            "std": pstdev(values) if len(values) > 1 else 0.0,
+            "min": min(values),
+            "max": max(values),
         }

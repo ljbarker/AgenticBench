@@ -1,84 +1,117 @@
-"""Benchmark execution orchestrator"""
-import time
+"""Benchmark execution orchestrator."""
+from __future__ import annotations
+
 import logging
-from typing import List
+import time
+from dataclasses import replace
 from datetime import datetime
-from .models import BenchmarkConfig, BenchmarkResult, TaskResult
+from typing import List
+
 from .energy_profiler import EnergyProfiler
 from .metrics_collector import MetricsCollector
+from .models import BenchmarkConfig, BenchmarkResult, TaskResult, TrialResult
 
 logger = logging.getLogger(__name__)
 
+
 class BenchmarkRunner:
-    """Main orchestrator for running benchmarks with energy profiling"""
-    
+    """Main orchestrator for running benchmarks with energy profiling."""
+
     def __init__(self, config: BenchmarkConfig):
         self.config = config
         self.energy_profiler = EnergyProfiler(backend=config.energy_backend)
         self.metrics_collector = MetricsCollector()
-    
-    def run_benchmark(self, benchmark, agent_adapter, num_trials: int = None) -> BenchmarkResult:
-        """Execute benchmark with energy profiling"""
+
+    def run_benchmark(self, benchmark, agent_adapter, num_trials: int | None = None) -> BenchmarkResult:
+        """Execute benchmark with energy profiling and task-level evaluation."""
         num_trials = num_trials or self.config.num_trials
-        results = []
-        
-        for trial in range(num_trials):
-            logger.info(f"Starting trial {trial + 1}/{num_trials}")
-            trial_result = self._run_single_trial(benchmark, agent_adapter, trial)
-            results.append(trial_result)
-        
-        return self._aggregate_results(benchmark, agent_adapter, results)
-    
-    def _run_single_trial(self, benchmark, agent_adapter, trial: int) -> dict:
-        """Execute a single trial"""
-        self.energy_profiler.start()
-        start_time = time.time()
-        
-        task_results = []
-        for task in benchmark.get_tasks():
-            try:
-                task_result = agent_adapter.execute_task(task)
-                task_results.append(task_result)
-            except Exception as e:
-                logger.error(f"Task {task.id} failed: {e}")
-                task_results.append(TaskResult(
-                    output="",
-                    success=False,
-                    num_turns=0,
-                    trace=[],
-                    latency=0.0
-                ))
-        
-        end_time = time.time()
-        energy_data = self.energy_profiler.stop()
-        
-        return {
-            'trial': trial,
-            'duration': end_time - start_time,
-            'energy': energy_data,
-            'task_results': task_results
-        }
-    
-    def _aggregate_results(self, benchmark, agent_adapter, results: List[dict]) -> BenchmarkResult:
-        """Aggregate results from multiple trials"""
-        # Use results from first trial for simplicity
-        trial_data = results[0]
-        
-        metrics = self.metrics_collector.collect_metrics(
-            trial_data['task_results'],
-            trial_data['energy'],
-            trial_data['duration']
+        selected_tasks = benchmark.select_tasks(
+            limit=self.config.task_limit,
+            shuffle=self.config.task_shuffle,
+            seed=self.config.random_seed,
         )
-        
+        logger.info("Selected %s tasks for benchmark '%s'", len(selected_tasks), benchmark.benchmark_name)
+
+        experiment_id = (
+            f"{benchmark.benchmark_name}_{self.config.framework}_{self.config.model.replace('/', '_')}"
+            f"_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        )
+
+        trial_results: List[TrialResult] = []
+        for trial_index in range(num_trials):
+            logger.info("Starting trial %s/%s", trial_index + 1, num_trials)
+            trial_results.append(self._run_single_trial(benchmark, agent_adapter, selected_tasks, trial_index))
+
+        aggregate_metrics = self.metrics_collector.aggregate_trial_metrics(trial_results)
         return BenchmarkResult(
-            experiment_id=f"{benchmark.__class__.__name__}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+            experiment_id=experiment_id,
             timestamp=datetime.now(),
             framework=self.config.framework,
-            agent_pattern="default",
+            agent_pattern=self.config.agent_pattern,
             model_name=self.config.model,
-            benchmark_name=benchmark.__class__.__name__,
-            config=self.config.__dict__,
-            task_results=trial_data['task_results'],
+            benchmark_name=benchmark.benchmark_name,
+            config=self.config.to_dict(),
+            metrics=aggregate_metrics,
+            trial_results=trial_results,
+            benchmark_metadata=benchmark.metadata(),
+        )
+
+    def _run_single_trial(self, benchmark, agent_adapter, tasks, trial_index: int) -> TrialResult:
+        started_at = datetime.now()
+        start_time = time.time()
+        self.energy_profiler.start()
+
+        task_results: List[TaskResult] = []
+        for task in tasks:
+            agent_adapter.reset()
+            task_result = self._execute_task(benchmark, agent_adapter, task)
+            task_results.append(task_result)
+
+        duration = time.time() - start_time
+        energy_data = self.energy_profiler.stop()
+        metrics = self.metrics_collector.collect_metrics(task_results, energy_data, duration)
+        return TrialResult(
+            trial_index=trial_index,
+            started_at=started_at,
+            duration=duration,
+            energy=energy_data,
+            task_results=task_results,
             metrics=metrics,
-            trial_data=results
+        )
+
+    def _execute_task(self, benchmark, agent_adapter, task) -> TaskResult:
+        try:
+            raw_result = agent_adapter.execute_task(task)
+        except Exception as exc:
+            logger.exception("Task %s failed during adapter execution", task.id)
+            raw_result = TaskResult(
+                task_id=task.id,
+                output="",
+                success=False,
+                score=0.0,
+                num_turns=0,
+                trace=[],
+                error=str(exc),
+            )
+
+        try:
+            evaluation = benchmark.evaluate_task(raw_result.output, task)
+        except Exception as exc:
+            logger.exception("Benchmark evaluation failed for task %s", task.id)
+            evaluation = {
+                "score": 0.0,
+                "success": False,
+                "normalized_prediction": None,
+                "metadata": {"evaluation_error": str(exc)},
+            }
+
+        merged_metadata = dict(raw_result.metadata)
+        merged_metadata.update(evaluation.get("metadata", {}))
+        return replace(
+            raw_result,
+            task_id=task.id,
+            success=evaluation["success"],
+            score=evaluation["score"],
+            normalized_prediction=evaluation.get("normalized_prediction"),
+            metadata=merged_metadata,
         )

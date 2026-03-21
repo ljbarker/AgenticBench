@@ -1,58 +1,65 @@
-"""HumanEval code generation benchmark"""
+"""HumanEval code generation benchmark."""
 import json
+import re
 from typing import List
+
 from .base_benchmark import BaseBenchmark
 from core.models import BenchmarkTask
 
+
 class HumanEvalBenchmark(BaseBenchmark):
-    """Code generation benchmark"""
-    
+    """Code generation benchmark."""
+
+    benchmark_name = "humaneval"
+
     def _load_tasks(self) -> List[BenchmarkTask]:
-        """Load HumanEval coding problems"""
-        tasks = []
-        
+        tasks: List[BenchmarkTask] = []
         try:
-            with open(f"{self.data_path}/humaneval_{self.subset}.jsonl", 'r') as f:
-                for line in f:
-                    item = json.loads(line)
-                    task = BenchmarkTask(
-                        id=item.get("task_id", str(len(tasks))),
+            data_file = self.resolve_data_file(
+                f"humaneval_{self.subset}.jsonl",
+                "humaneval_test.jsonl",
+                "HumanEval.jsonl",
+            )
+        except FileNotFoundError:
+            return tasks
+
+        with data_file.open("r", encoding="utf-8") as handle:
+            for index, line in enumerate(handle):
+                item = json.loads(line)
+                tasks.append(
+                    BenchmarkTask(
+                        id=item.get("task_id", str(index)),
                         prompt=self._format_prompt(item),
                         ground_truth={
-                            "test": item.get("test"),
-                            "entry_point": item.get("entry_point")
+                            "test": item.get("test", ""),
+                            "entry_point": item.get("entry_point"),
                         },
-                        tools=["python_executor"]
+                        tools=["python_executor"],
+                        metadata={"source": "HumanEval"},
                     )
-                    tasks.append(task)
-        except FileNotFoundError:
-            print(f"Warning: HumanEval data file not found at {self.data_path}")
-        
+                )
         return tasks
-    
+
     def _format_prompt(self, item: dict) -> str:
-        """Format coding problem as agent prompt"""
-        return f"""Complete the following Python function:
+        return (
+            "Complete the following Python function.\n\n"
+            f"{item.get('prompt', '')}\n\n"
+            "Return only the implementation and finish with a fenced Python block after '[CODE]'."
+        )
 
-{item.get('prompt', '')}
-
-Provide your implementation after [CODE] tag."""
-    
-    def evaluate(self, prediction: str, ground_truth: dict) -> float:
-        """Execute generated code against test cases"""
-        import re
-        
-        # Extract code from prediction
-        match = re.search(r'\[CODE\]\s*```python\s*(.+?)```', prediction, re.DOTALL | re.IGNORECASE)
+    def normalize_prediction(self, prediction: str) -> str:
+        match = re.search(r"\[CODE\]\s*```python\s*(.+?)```", prediction, re.DOTALL | re.IGNORECASE)
         if match:
-            code = match.group(1).strip()
-        else:
-            code = prediction
-        
+            return match.group(1).strip()
+        fenced = re.search(r"```python\s*(.+?)```", prediction, re.DOTALL | re.IGNORECASE)
+        if fenced:
+            return fenced.group(1).strip()
+        return prediction.strip()
+
+    def evaluate(self, prediction: str, ground_truth: dict) -> float:
         try:
-            # Execute code with test cases
             exec_globals = {}
-            exec(code, exec_globals)
+            exec(prediction, exec_globals)
             exec(ground_truth.get("test", ""), exec_globals)
             return 1.0
         except Exception:

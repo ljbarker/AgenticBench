@@ -1,643 +1,251 @@
-# 🎯 AgenticBench: Complete Setup & Next Steps Guide
+# AgenticBench Complete Guide
 
-## 📦 What Has Been Created
+## Overview
 
-I've implemented the complete AgenticBench framework structure with 30+ files across 8 modules. Here's what you have:
+AgenticBench is a modular benchmark harness for evaluating agentic systems across multiple task types while tracking execution cost signals such as latency, token use, tool use, and energy. The current implementation is designed around three priorities:
 
-### Core Implementation Files (✅ Complete)
+- clean separation between benchmark logic, framework adapters, and persistence
+- deterministic experiment setup for repeatable research runs
+- transparent reporting of what the harness can and cannot currently claim
 
-```
+This guide reflects the code as implemented in this repository.
+
+## Repository layout
+
+```text
 AgenticBench/
-├── core/                           # Core framework (5 files)
-│   ├── __init__.py
-│   ├── models.py                   # Data models & types
-│   ├── benchmark_runner.py         # Main orchestrator
-│   ├── energy_profiler.py          # Perun integration
-│   ├── metrics_collector.py        # Metrics aggregation
-│   └── result_analyzer.py          # Statistical analysis
-│
-├── frameworks/                     # Agent adapters (4 files)
-│   ├── __init__.py
-│   ├── base_adapter.py             # Abstract interface
-│   ├── autogen_adapter.py          # AutoGen integration
-│   └── langchain_adapter.py        # LangChain integration
-│
-├── benchmarks/                     # Benchmark suite (5 files)
-│   ├── __init__.py
-│   ├── base_benchmark.py           # Abstract benchmark
-│   ├── hotpotqa.py                 # Multi-hop QA
-│   ├── math.py                     # Math reasoning
-│   └── humaneval.py                # Code generation
-│
-├── utils/                          # Utilities (4 files)
-│   ├── __init__.py
-│   ├── logging.py                  # Logging setup
-│   ├── config.py                   # Config management
-│   └── database.py                 # SQLite storage
-│
-├── analysis/                       # Analysis tools (2 files)
-│   ├── __init__.py
-│   └── visualization.py            # Plotting & viz
-│
-├── scripts/                        # Execution scripts (2 files)
-│   ├── run_experiments.py          # Main runner
-│   └── analyze_results.py          # Results analyzer
-│
-├── configs/                        # Configuration (1 file)
-│   └── example_config.yaml         # Sample config
-│
-├── requirements.txt                # Python dependencies
-├── setup.py                        # Package installer
-├── README.md                       # Project overview
-├── SETUP.md                        # Detailed setup guide
-├── QUICKSTART.md                   # Quick start checklist
-├── IMPLEMENTATION_SUMMARY.md       # Implementation details
-└── .gitignore                      # Git ignore rules
+|-- analysis/
+|   `-- visualization.py
+|-- benchmarks/
+|   |-- __init__.py
+|   |-- base_benchmark.py
+|   |-- hotpotqa.py
+|   |-- math.py
+|   `-- humaneval.py
+|-- configs/
+|   `-- example_config.yaml
+|-- core/
+|   |-- benchmark_runner.py
+|   |-- energy_profiler.py
+|   |-- metrics_collector.py
+|   |-- models.py
+|   `-- result_analyzer.py
+|-- data/
+|-- frameworks/
+|   |-- __init__.py
+|   |-- base_adapter.py
+|   |-- autogen_adapter.py
+|   `-- langchain_adapter.py
+|-- scripts/
+|   |-- analyze_results.py
+|   `-- run_experiments.py
+|-- utils/
+|   |-- config.py
+|   |-- database.py
+|   |-- logging.py
+|   `-- tool_registry.py
+|-- COMPLETE_GUIDE.md
+|-- IMPLEMENTATION_SUMMARY.md
+|-- QUICKSTART.md
+|-- README.md
+|-- requirements.txt
+`-- SETUP.md
 ```
 
-**Total: 30+ files, ~3,500 lines of code**
+## Design principles
 
----
+### 1. Benchmarks own evaluation
 
-## 🚀 IMMEDIATE NEXT STEPS (Priority Order)
+Adapters only execute tasks. Benchmarks parse outputs and assign scores. This avoids adapter-specific logic silently changing benchmark outcomes.
 
-### Step 1: Install Python Dependencies (15 min)
+### 2. Registries replace hard-coded switches
 
-```bash
-# Create and activate virtual environment
-python -m venv agenticbench_env
+`benchmarks/__init__.py` and `frameworks/__init__.py` expose registries so new modules can be added without editing multiple CLI branches.
 
-# Windows:
-agenticbench_env\Scripts\activate
+### 3. Trials are first-class data
 
-# Linux/macOS:
-source agenticbench_env/bin/activate
+Each run stores:
 
-# Install all dependencies
-pip install -r requirements.txt
+- experiment metadata
+- per-trial summaries
+- per-task outputs, traces, errors, and scores
+- aggregate metrics across trials
 
-# Verify installation
-python -c "import core, frameworks, benchmarks; print('✓ All modules loaded')"
-```
+This is necessary for later debugging, significance checks, and thesis reporting.
 
-### Step 2: Download Benchmark Data (30-60 min)
+### 4. Determinism is configurable
 
-#### HotpotQA (REQUIRED - Start Here)
-```bash
-mkdir -p data\hotpotqa
-cd data\hotpotqa
+The config supports:
 
-# Download using PowerShell (Windows)
-Invoke-WebRequest -Uri "http://curtis.ml.cmu.edu/datasets/hotpot/hotpot_dev_distractor_v1.json" -OutFile "hotpotqa_test.json"
+- `random_seed`
+- `task_limit`
+- `task_shuffle`
+- benchmark-specific constructor options through `benchmark_options`
 
-cd ..\..
-```
+## Current benchmarks
 
-**Alternative (if wget available):**
-```bash
-wget http://curtis.ml.cmu.edu/datasets/hotpot/hotpot_dev_distractor_v1.json -O data/hotpotqa/hotpotqa_test.json
-```
+### HotpotQA
 
-**Size:** ~500MB  
-**Time:** 10-20 minutes depending on connection
+- evaluation mode: answer matching with token-level F1 fallback
+- default tools: `wikipedia_search`, `wikipedia_lookup`
+- output convention: final answer after `[ANSWER]`
 
-#### HumanEval (Quick Download)
-```bash
-mkdir -p data\humaneval
-cd data\humaneval
+### MATH
 
-# Download
-Invoke-WebRequest -Uri "https://github.com/openai/human-eval/raw/master/data/HumanEval.jsonl.gz" -OutFile "HumanEval.jsonl.gz"
+- evaluation mode: normalized exact match
+- default tool: `python_calculator`
+- output convention: final answer after `[ANSWER]`
 
-# Extract (requires 7-Zip or similar)
-# Then rename to humaneval_test.jsonl
+### HumanEval
 
-cd ..\..
-```
+- evaluation mode: direct execution against provided tests
+- default tool: `python_executor`
+- output convention: code after `[CODE]`
 
-**Size:** ~2MB  
-**Time:** 1-2 minutes
+Warning: HumanEval currently uses direct Python execution and should be treated as a research prototype, not a hardened evaluation sandbox.
 
-#### MATH Dataset (Optional)
-```bash
-mkdir -p data\math
-cd data\math
-git clone https://github.com/hendrycks/math.git
-cd ..\..
-```
+## Current framework adapters
 
-**Note:** Requires preprocessing script (not yet implemented)
+### AutoGen
 
-### Step 3: Configure API Access (10 min)
+- uses `AssistantAgent` and `UserProxyAgent`
+- returns message traces, token estimates, and tool-call counts
+- requires `pyautogen`
 
-#### Option A: OpenAI API (Recommended for Quick Start)
+### LangChain
 
-1. **Get API Key:**
-   - Go to https://platform.openai.com/
-   - Sign up / Log in
-   - Navigate to API Keys
-   - Create new secret key
-   - Copy the key (starts with `sk-...`)
+- uses a ReAct-style agent with tools from `utils/tool_registry.py`
+- returns intermediate steps as structured trace records
+- requires `langchain` and `langchain-openai`
 
-2. **Set Environment Variable:**
-   ```bash
-   # Windows (PowerShell)
-   $env:OPENAI_API_KEY="sk-your-key-here"
-   
-   # Windows (CMD)
-   set OPENAI_API_KEY=sk-your-key-here
-   
-   # Linux/macOS
-   export OPENAI_API_KEY='sk-your-key-here'
-   ```
+## Tool registry
 
-3. **Create Config File:**
-   ```bash
-   copy configs\example_config.yaml configs\my_config.yaml
-   ```
-   
-   Edit `configs\my_config.yaml`:
-   ```yaml
-   framework: autogen
-   model: gpt-3.5-turbo  # Start with cheaper model
-   temperature: 0.7
-   max_iterations: 10
-   timeout: 300
-   num_trials: 1  # Start with 1 for testing
-   energy_backend: rapl
-   
-   api_key: YOUR_API_KEY_HERE  # Or use environment variable
-   
-   tools:
-     - wikipedia_search
-     - wikipedia_lookup
-   ```
+The default tool registry is intentionally lightweight. It exists to keep adapters modular and to make tool wiring explicit, but it does not claim full benchmark realism.
 
-#### Option B: Local Models (No API Costs, Requires GPU)
+Included tools:
 
-```bash
-# Install vLLM
-pip install vllm
+- `wikipedia_search`
+- `wikipedia_lookup`
+- `python_calculator`
+- `python_executor`
 
-# Update config to use local model
-# model: meta-llama/Llama-2-7b-chat-hf
-```
+The Wikipedia tools are offline stubs. The calculator is a constrained AST-based evaluator. The executor is intentionally disabled by default for adapter-side use.
 
-**Requirements:**
-- NVIDIA GPU with 16GB+ VRAM for 7B models
-- CUDA 11.8+ installed
-- ~15GB disk space for model weights
+## Configuration model
 
-### Step 4: Setup Energy Profiling (10 min)
+Example fields in `configs/example_config.yaml`:
 
-#### Windows (Limited Support)
-```bash
-# Install Perun
-pip install perun
-
-# Will use fallback estimation
-# For better measurements, install Intel Power Gadget:
-# https://www.intel.com/content/www/us/en/developer/articles/tool/power-gadget.html
-```
-
-#### Linux (Best Support)
-```bash
-# Check RAPL availability
-ls /sys/class/powercap/intel-rapl/
-
-# Grant permissions
-sudo chmod -R a+r /sys/class/powercap/intel-rapl/
-
-# Install Perun
-pip install perun
-```
-
-### Step 5: Run First Test (5 min)
-
-```bash
-# Quick test with minimal data
-mkdir -p data\hotpotqa
-echo [{"_id":"test1","question":"What is 2+2?","answer":"4","supporting_facts":[]}] > data\hotpotqa\hotpotqa_test.json
-
-# Run experiment
-python scripts\run_experiments.py --config configs\my_config.yaml --benchmark hotpotqa --framework autogen --data-path .\data
-```
-
-**Expected Output:**
-```
-INFO - Starting experiment: hotpotqa with autogen
-INFO - Loaded 1 tasks
-INFO - Starting trial 1/1
-INFO - Experiment completed: HotpotQABenchmark_20260115_143022
-INFO - Accuracy: 0.000
-INFO - Total Energy: 150.23 J
-INFO - Efficiency: 0.000000 acc/J
-```
-
----
-
-## 📊 DATA REQUIREMENTS SUMMARY
-
-### Required Downloads
-
-| Dataset | Size | Time | Priority | URL |
-|---------|------|------|----------|-----|
-| HotpotQA | 500MB | 10-20min | HIGH | http://curtis.ml.cmu.edu/datasets/hotpot/ |
-| HumanEval | 2MB | 1-2min | MEDIUM | https://github.com/openai/human-eval |
-| MATH | 200MB | 5-10min | LOW | https://github.com/hendrycks/math |
-
-### Data Format Expected
-
-**HotpotQA:** `data/hotpotqa/hotpotqa_test.json`
-```json
-[
-  {
-    "_id": "5a8b57f25542995d1e6f1371",
-    "question": "What is the capital of France?",
-    "answer": "Paris",
-    "supporting_facts": [...]
-  }
-]
-```
-
-**HumanEval:** `data/humaneval/humaneval_test.jsonl`
-```json
-{"task_id": "HumanEval/0", "prompt": "def function():", "test": "assert ...", "entry_point": "function"}
-```
-
-**MATH:** `data/math/math_test.jsonl`
-```json
-{"id": "1", "problem": "Solve x+2=4", "solution": "x=2", "level": "1"}
-```
-
----
-
-## 🔧 EXTERNAL CODE TO DOWNLOAD (Optional)
-
-### 1. SAILResearch Testing Patterns
-```bash
-mkdir external
-cd external
-git clone https://github.com/SAILResearch/replication-25-agent-testing.git
-cd ..
-```
-**Purpose:** Reference for testing patterns and repository list  
-**Size:** ~50MB  
-**Required:** No (reference only)
-
-### 2. Invariant Labs Testing Framework
-```bash
-cd external
-git clone https://github.com/invariantlabs-ai/testing.git
-pip install -e testing/
-cd ..
-```
-**Purpose:** Trace API and assertion library  
-**Size:** ~10MB  
-**Required:** No (for advanced validation)
-
-### 3. UIUC Agentic Benchmarks
-```bash
-cd external
-git clone https://github.com/uiuc-kang-lab/agentic-benchmarks.git
-cd ..
-```
-**Purpose:** ABC validation framework  
-**Size:** ~100MB  
-**Required:** No (for benchmark validation)
-
----
-
-## 🤖 MODEL CONFIGURATION OPTIONS
-
-### Cloud APIs (Easiest)
-
-| Provider | Model | Cost/1K tokens | Speed | Quality |
-|----------|-------|----------------|-------|---------|
-| OpenAI | gpt-3.5-turbo | $0.0015 | Fast | Good |
-| OpenAI | gpt-4 | $0.03 | Medium | Excellent |
-| OpenAI | gpt-4-turbo | $0.01 | Fast | Excellent |
-| Anthropic | claude-3-sonnet | $0.003 | Fast | Excellent |
-
-**Setup:**
 ```yaml
-# configs/my_config.yaml
-model: gpt-3.5-turbo  # or gpt-4
-api_key: YOUR_KEY_HERE
+framework: autogen
+model: gpt-4o-mini
+agent_pattern: react
+temperature: 0.2
+max_iterations: 8
+timeout: 300
+num_trials: 3
+energy_backend: rapl
+random_seed: 42
+task_limit: 25
+task_shuffle: true
+api_key: YOUR_API_KEY_HERE
+tools:
+  - wikipedia_search
+  - wikipedia_lookup
+  - python_calculator
+benchmark_options: {}
 ```
 
-### Local Models (Free, Requires GPU)
+## Running experiments
 
-| Model | Size | VRAM | Quality | Speed |
-|-------|------|------|---------|-------|
-| Llama-2-7B | 7B | 16GB | Good | Fast |
-| Mistral-7B | 7B | 16GB | Very Good | Fast |
-| CodeLlama-7B | 7B | 16GB | Good (code) | Fast |
-| Llama-2-13B | 13B | 32GB | Very Good | Medium |
-| Llama-2-70B | 70B | 80GB | Excellent | Slow |
+Basic usage:
 
-**Setup:**
-```bash
-pip install vllm
-
-# Config
-model: meta-llama/Llama-2-7b-chat-hf
-```
-
----
-
-## 📦 PYTHON PACKAGES SUMMARY
-
-### Core (Required)
-```
-python>=3.10
-perun>=0.6.0          # Energy profiling
-pydantic>=2.0.0       # Data validation
-sqlalchemy>=2.0.0     # Database
-pyyaml>=6.0           # Config files
-```
-
-### Agent Frameworks (Required)
-```
-pyautogen>=0.2.0      # Microsoft AutoGen
-langchain>=0.1.0      # LangChain
-langchain-openai>=0.0.5
-```
-
-### LLM Backends (Choose One)
-```
-# Option A: OpenAI API
-openai>=1.0.0
-
-# Option B: Local Models
-transformers>=4.35.0
-torch>=2.1.0
-vllm>=0.2.0
-```
-
-### Data & Analysis (Required)
-```
-numpy>=1.24.0
-pandas>=2.0.0
-matplotlib>=3.7.0
-seaborn>=0.12.0
-scipy>=1.11.0
-scikit-learn>=1.3.0
-datasets>=2.14.0
-```
-
-### Testing (Optional)
-```
-pytest>=7.4.0
-pytest-cov>=4.1.0
-```
-
-**Install All:**
-```bash
-pip install -r requirements.txt
-```
-
----
-
-## ⚙️ SYSTEM CONFIGURATION CHECKLIST
-
-### Minimum System Requirements
-- [ ] Python 3.10+ installed
-- [ ] 8GB RAM available
-- [ ] 50GB disk space
-- [ ] Internet connection (for API/downloads)
-
-### Recommended System Requirements
-- [ ] Python 3.10+
-- [ ] 16GB+ RAM
-- [ ] 200GB SSD
-- [ ] NVIDIA GPU with 16GB+ VRAM (for local models)
-- [ ] Linux OS (for best energy profiling)
-
-### Software Configuration
-- [ ] Virtual environment created
-- [ ] Dependencies installed
-- [ ] API key configured
-- [ ] Energy profiling setup
-- [ ] Data downloaded
-
----
-
-## 🎯 TESTING YOUR SETUP
-
-### Quick Verification Script
-
-Create `test_setup.py`:
-```python
-#!/usr/bin/env python
-"""Verify AgenticBench setup"""
-
-print("Testing AgenticBench setup...")
-
-# Test 1: Module imports
-try:
-    import core
-    import frameworks
-    import benchmarks
-    import utils
-    import analysis
-    print("✓ All modules imported successfully")
-except ImportError as e:
-    print(f"✗ Import error: {e}")
-    exit(1)
-
-# Test 2: Dependencies
-try:
-    import torch
-    import numpy
-    import pandas
-    import matplotlib
-    print("✓ All dependencies available")
-except ImportError as e:
-    print(f"✗ Missing dependency: {e}")
-    exit(1)
-
-# Test 3: Energy profiler
-try:
-    from core.energy_profiler import EnergyProfiler
-    profiler = EnergyProfiler()
-    print("✓ Energy profiler initialized")
-except Exception as e:
-    print(f"⚠ Energy profiler warning: {e}")
-
-# Test 4: Data files
-import os
-if os.path.exists('data/hotpotqa/hotpotqa_test.json'):
-    print("✓ HotpotQA data found")
-else:
-    print("⚠ HotpotQA data not found")
-
-if os.path.exists('data/humaneval/humaneval_test.jsonl'):
-    print("✓ HumanEval data found")
-else:
-    print("⚠ HumanEval data not found")
-
-# Test 5: Config file
-if os.path.exists('configs/my_config.yaml'):
-    print("✓ Config file found")
-else:
-    print("⚠ Config file not found (copy from example_config.yaml)")
-
-print("\nSetup verification complete!")
-```
-
-Run it:
-```bash
-python test_setup.py
-```
-
----
-
-## 📈 EXPECTED WORKFLOW
-
-### 1. Initial Setup (One-time, 2-3 hours)
-- Install dependencies
-- Download datasets
-- Configure API keys
-- Test basic functionality
-
-### 2. Run Experiments (Per experiment, 10-60 min)
 ```bash
 python scripts/run_experiments.py \
-    --config configs/my_config.yaml \
-    --benchmark hotpotqa \
-    --framework autogen \
-    --data-path ./data
+  --config configs/example_config.yaml \
+  --benchmark hotpotqa \
+  --framework autogen \
+  --data-path ./data \
+  --subset test
 ```
 
-### 3. Analyze Results (5-10 min)
+What happens during a run:
+
+1. config is loaded and normalized
+2. a benchmark is instantiated from the registry
+3. an adapter is instantiated from the registry
+4. tasks are selected deterministically from the benchmark
+5. each task is executed and then scored by the benchmark
+6. trial metrics are computed
+7. aggregate metrics are computed across trials
+8. all evidence is saved to SQLite
+
+## Stored results
+
+The SQLite database contains four tables:
+
+- `experiments`
+- `trial_results`
+- `task_results`
+- `benchmark_metrics`
+
+This supports both high-level summaries and task-level audits.
+
+## Inspecting results
+
+List summaries:
+
+```bash
+python scripts/analyze_results.py --db-path results/experiments.db
+```
+
+Inspect one run:
+
 ```bash
 python scripts/analyze_results.py \
-    --db-path results/experiments.db \
-    --output-dir results/plots
+  --db-path results/experiments.db \
+  --experiment-id <experiment_id>
 ```
 
-### 4. Compare & Iterate
-- Try different models
-- Compare frameworks (autogen vs langchain)
-- Analyze performance-energy trade-offs
-- Generate visualizations
+If multiple runs are present, the analysis script also writes a Pareto frontier plot to `results/plots/pareto_frontier.png`.
 
----
+## Critical evaluation against benchmark best practice
 
-## 🐛 TROUBLESHOOTING GUIDE
+The framework is closer to good benchmark practice than the original scaffold, but it is not finished.
 
-### Issue: "Module not found"
-```bash
-pip install -r requirements.txt
-```
+### What is strong now
 
-### Issue: "OPENAI_API_KEY not set"
-```bash
-# Windows
-$env:OPENAI_API_KEY="sk-..."
+- open and inspectable evaluation harness
+- modular separation of execution, scoring, persistence, and analysis
+- deterministic task selection controls
+- task-level trace retention
+- trial-aware aggregate reporting
 
-# Linux/macOS
-export OPENAI_API_KEY='sk-...'
-```
+### What remains weak
 
-### Issue: "Data file not found"
-- Verify file path matches expected location
-- Check file was downloaded completely
-- Ensure correct filename (case-sensitive on Linux)
+- no held-out or contamination-resistant evaluation split
+- no trivial, oracle, or human baselines
+- only a minimal unit-test scaffold so far
+- no benchmark cards or explicit benchmark maintenance process
+- HumanEval execution path is not sandboxed
+- default tool integrations are placeholders, not production benchmark environments
 
-### Issue: "CUDA out of memory"
-- Use smaller model (7B instead of 13B/70B)
-- Reduce batch size
-- Close other GPU applications
+## Relation to the papers in `Papers/`
 
-### Issue: "Energy profiling not working"
-- On Windows: Expected, will use fallback
-- On Linux: Check RAPL permissions
-- Verify Perun installed: `pip show perun`
+The current implementation was reviewed against the themes emphasized by the local papers:
 
----
+- `BestPracticesforAgenticBenchmarks.pdf`
+  - prioritize benchmark validity, transparent reporting, and flaw disclosure
+- `TheCostofDynamicReasoning.pdf`
+  - motivate keeping cost and energy signals alongside quality metrics
+- `Energy-AwareData-DrivenModelSelection.pdf`
+  - motivate energy-aware comparisons rather than accuracy-only reporting
+- `AnEmpiricalStudyofTestingPractices.pdf`
+  - motivate evaluation designs that are realistic and auditable
 
-## 📚 DOCUMENTATION FILES
+## Recommended next work
 
-| File | Purpose | When to Read |
-|------|---------|--------------|
-| `README.md` | Project overview | First |
-| `QUICKSTART.md` | Quick setup checklist | Setup phase |
-| `SETUP.md` | Detailed setup guide | During setup |
-| `IMPLEMENTATION_SUMMARY.md` | What's implemented | Development |
-| `IMPLEMENTATIONPLAN.md` | Original design doc | Reference |
-| `THIS_FILE.md` | Complete guide | Now! |
-
----
-
-## ✅ SUCCESS CRITERIA
-
-Your setup is complete when:
-
-1. ✓ `python test_setup.py` passes all checks
-2. ✓ Can run `scripts/run_experiments.py` without errors
-3. ✓ Results appear in `results/experiments.db`
-4. ✓ Energy measurements are non-zero
-5. ✓ Can generate plots with `scripts/analyze_results.py`
-
----
-
-## 🎓 LEARNING PATH
-
-### Week 1: Setup & Familiarization
-- Complete setup checklist
-- Run first experiment
-- Understand data flow
-- Read documentation
-
-### Week 2: Experimentation
-- Test different models
-- Compare frameworks
-- Analyze results
-- Generate visualizations
-
-### Week 3: Customization
-- Implement custom benchmarks
-- Add new tools
-- Improve energy profiling
-- Write tests
-
-### Week 4: Analysis & Writing
-- Run comprehensive experiments
-- Statistical analysis
-- Generate publication plots
-- Write thesis sections
-
----
-
-## 📞 SUPPORT & RESOURCES
-
-### Documentation
-- Implementation Plan: `IMPLEMENTATIONPLAN.md`
-- Setup Guide: `SETUP.md`
-- Quick Start: `QUICKSTART.md`
-
-### External Resources
-- Perun: https://github.com/Helmholtz-AI-Energy/perun
-- AutoGen: https://microsoft.github.io/autogen/
-- LangChain: https://python.langchain.com/
-
-### Contact
-- Author: Logan Barker (lbarker@calpoly.edu)
-- Advisor: Dr. Franz Kurfess (fkurfess@calpoly.edu)
-
----
-
-## 🚀 YOU'RE READY TO START!
-
-Follow the steps in order:
-1. ✅ Install Python dependencies (15 min)
-2. ✅ Download HotpotQA data (20 min)
-3. ✅ Configure OpenAI API (10 min)
-4. ✅ Run first test (5 min)
-5. ✅ Verify results (5 min)
-
-**Total time to first working experiment: ~1 hour**
-
-Good luck with your thesis! 🎓
+1. Add tests for every benchmark parser and evaluator.
+2. Add baseline agents and a no-op trivial agent.
+3. Introduce benchmark cards with assumptions and known limitations.
+4. Replace the HumanEval `exec` path with a proper sandbox.
+5. Add a contamination-aware held-out evaluation workflow.

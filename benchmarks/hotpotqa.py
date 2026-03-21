@@ -1,74 +1,85 @@
-"""HotpotQA multi-hop question answering benchmark"""
+"""HotpotQA multi-hop question answering benchmark."""
 import json
 import re
 from typing import List
+
 from .base_benchmark import BaseBenchmark
 from core.models import BenchmarkTask
 
+
 class HotpotQABenchmark(BaseBenchmark):
-    """Multi-hop question answering benchmark"""
-    
+    """Multi-hop question answering benchmark."""
+
+    benchmark_name = "hotpotqa"
+
     def _load_tasks(self) -> List[BenchmarkTask]:
-        """Load HotpotQA tasks from JSON file"""
-        tasks = []
-        
+        tasks: List[BenchmarkTask] = []
         try:
-            with open(f"{self.data_path}/hotpotqa_{self.subset}.json", 'r') as f:
-                data = json.load(f)
-            
-            for item in data:
-                task = BenchmarkTask(
-                    id=item.get("_id", str(len(tasks))),
+            data_file = self.resolve_data_file(
+                f"hotpotqa_{self.subset}.json",
+                "hotpotqa_test.json",
+                "hotpot_dev_distractor_v1.json",
+            )
+            with data_file.open("r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except FileNotFoundError:
+            return tasks
+
+        for index, item in enumerate(data):
+            tasks.append(
+                BenchmarkTask(
+                    id=item.get("_id", str(index)),
                     prompt=self._format_prompt(item["question"]),
                     ground_truth=item["answer"],
                     context=item.get("supporting_facts", []),
-                    tools=["wikipedia_search", "wikipedia_lookup"]
+                    tools=["wikipedia_search", "wikipedia_lookup"],
+                    metadata={"source": "HotpotQA"},
                 )
-                tasks.append(task)
-        except FileNotFoundError:
-            print(f"Warning: HotpotQA data file not found at {self.data_path}")
-        
+            )
         return tasks
-    
+
     def _format_prompt(self, question: str) -> str:
-        """Format question as agent prompt"""
-        return f"""Answer the following multi-hop question using Wikipedia search.
+        return (
+            "Answer the following multi-hop question.\n\n"
+            f"Question: {question}\n\n"
+            "If you use tools, explain briefly and finish with '[ANSWER] <final answer>'."
+        )
 
-Question: {question}
+    def normalize_prediction(self, prediction: str) -> str:
+        match = re.search(r"\[ANSWER\]\s*(.+)", prediction, re.IGNORECASE | re.DOTALL)
+        if match:
+            return match.group(1).strip()
+        lines = [line.strip() for line in prediction.splitlines() if line.strip()]
+        return lines[-1] if lines else ""
 
-You have access to:
-- wikipedia_search(query): Search Wikipedia
-- wikipedia_lookup(term): Look up specific term in current page
-
-Provide your final answer after [ANSWER] tag."""
-    
     def evaluate(self, prediction: str, ground_truth: str) -> float:
-        """Evaluate prediction using F1 score"""
-        match = re.search(r'\[ANSWER\]\s*(.+)', prediction, re.IGNORECASE)
-        if not match:
-            # Try to extract last line as answer
-            lines = prediction.strip().split('\n')
-            pred_answer = lines[-1] if lines else ""
-        else:
-            pred_answer = match.group(1).strip()
-        
-        return self._compute_f1(pred_answer.lower(), ground_truth.lower())
-    
+        pred_answer = prediction.lower().strip()
+        truth_answer = ground_truth.lower().strip()
+        if pred_answer == truth_answer:
+            return 1.0
+        return self._compute_f1(pred_answer, truth_answer)
+
     def _compute_f1(self, prediction: str, ground_truth: str) -> float:
-        """Compute F1 score between prediction and ground truth"""
-        pred_tokens = set(prediction.split())
-        truth_tokens = set(ground_truth.split())
-        
+        pred_tokens = prediction.split()
+        truth_tokens = ground_truth.split()
         if not pred_tokens or not truth_tokens:
             return 0.0
-        
-        common = pred_tokens & truth_tokens
-        
-        if not common:
+
+        pred_counts = {}
+        for token in pred_tokens:
+            pred_counts[token] = pred_counts.get(token, 0) + 1
+
+        truth_counts = {}
+        for token in truth_tokens:
+            truth_counts[token] = truth_counts.get(token, 0) + 1
+
+        common = 0
+        for token, count in pred_counts.items():
+            common += min(count, truth_counts.get(token, 0))
+
+        if common == 0:
             return 0.0
-        
-        precision = len(common) / len(pred_tokens)
-        recall = len(common) / len(truth_tokens)
-        
-        f1 = 2 * (precision * recall) / (precision + recall)
-        return f1
+
+        precision = common / len(pred_tokens)
+        recall = common / len(truth_tokens)
+        return 2 * precision * recall / (precision + recall)

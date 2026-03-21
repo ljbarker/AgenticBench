@@ -1,18 +1,25 @@
-# AgenticBench Configuration Example
+# AgenticBench configuration example
 
 framework: autogen
-model: gpt-4
-temperature: 0.7
-max_iterations: 10
+model: gpt-4o-mini
+agent_pattern: react
+temperature: 0.2
+max_iterations: 8
 timeout: 300
 num_trials: 3
 energy_backend: rapl
+random_seed: 42
+task_limit: 25
+task_shuffle: true
 
-# API Configuration
+# API configuration
 api_key: YOUR_API_KEY_HERE
 
-# Tools available to agent
+# Tool names are resolved through utils/tool_registry.py
 tools:
   - wikipedia_search
   - wikipedia_lookup
   - python_calculator
+
+# Benchmark-specific options passed to benchmark constructors
+benchmark_options: {}
