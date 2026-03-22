@@ -11,19 +11,6 @@ AgenticBench is now a functional research harness rather than a bare scaffold. T
 - structured SQLite persistence for experiments, trials, and task traces
 - analysis of stored runs through `scripts/analyze_results.py`
 
-## Why the implementation changed
-
-The original code had several problems that made it unsuitable as a rigorous benchmark:
-
-- task success was never set from benchmark evaluation, so reported accuracy was invalid
-- only the first trial was effectively used, despite claiming multi-trial support
-- the database stored almost none of the task-level evidence needed for auditability
-- the analysis script could not reconstruct or summarize real experiment outputs
-- benchmark and framework selection were hard-coded in the CLI, which reduced extensibility
-- documentation described features that did not actually exist yet
-
-These issues conflict with the benchmark quality guidance in `Papers/BestPracticesforAgenticBenchmarks.pdf`, especially around open evaluation harnesses, outcome validity, flaw disclosure, and rigorous result reporting.
-
 ## What is now implemented
 
 ### Core execution
