@@ -55,7 +55,17 @@ class EnergyProfiler:
 
     def stop(self) -> EnergyMetrics:
         if self.monitor is None:
-            raise RuntimeError("Energy profiler was not started")
+            logger.warning("EnergyProfiler.stop() called without a prior start(); returning zero-valued fallback metrics")
+            return EnergyMetrics(
+                total_energy_j=0.0,
+                avg_power_w=0.0,
+                peak_power_w=0.0,
+                cpu_energy_j=0.0,
+                gpu_energy_j=0.0,
+                memory_energy_j=0.0,
+                backend="fallback",
+                is_estimated=True,
+            )
         raw_data = self.monitor.stop()
         return self._parse_energy_data(raw_data)
 
@@ -89,7 +99,19 @@ class FallbackMonitor:
         self.start_time = time.time()
 
     def stop(self) -> dict:
-        duration = time.time() - (self.start_time or time.time())
+        if self.start_time is None:
+            logger.warning("FallbackMonitor.stop() called without a prior start(); returning zero-valued estimate")
+            return {
+                "total_energy": 0.0,
+                "avg_power": 0.0,
+                "peak_power": 0.0,
+                "cpu_energy": 0.0,
+                "gpu_energy": 0.0,
+                "memory_energy": 0.0,
+                "backend": self.backend,
+                "is_estimated": True,
+            }
+        duration = time.time() - self.start_time
         estimated_power = 100.0
         estimated_energy = duration * estimated_power
         return {

@@ -44,6 +44,22 @@ def main() -> None:
     logger.info("Average energy: %.2f J", result.metrics.total_energy_j)
     logger.info("Estimated energy: %s", result.metrics.estimated_energy)
 
+    # Human-readable stdout summary (Requirement 10.2)
+    num_tasks = result.trial_results[0].metrics.completed_tasks if result.trial_results else 0
+    estimated_note = " [ESTIMATED ENERGY]" if result.metrics.estimated_energy else ""
+    print("=" * 60)
+    print("Experiment Summary")
+    print("=" * 60)
+    print(f"  Experiment ID : {result.experiment_id}")
+    print(f"  Benchmark     : {result.benchmark_name}")
+    print(f"  Framework     : {result.framework}")
+    print(f"  Model         : {result.model_name}")
+    print(f"  Tasks         : {num_tasks}")
+    print(f"  Trials        : {len(result.trial_results)}")
+    print(f"  Accuracy      : {result.metrics.avg_score:.3f}")
+    print(f"  Total energy  : {result.metrics.total_energy_j:.2f} J{estimated_note}")
+    print("=" * 60)
+
 
 if __name__ == "__main__":
     main()

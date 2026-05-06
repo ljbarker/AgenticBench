@@ -43,6 +43,7 @@ def main() -> None:
         detail = database.get_experiment_detail(args.experiment_id)
         experiment = detail["experiment"]
         metrics = detail["metrics"]
+        estimated = bool(metrics.get("estimated_energy", False))
         print(f"Experiment: {experiment['experiment_id']}")
         print(f"  Benchmark: {experiment['benchmark']}")
         print(f"  Framework: {experiment['framework']}")
@@ -51,6 +52,9 @@ def main() -> None:
         print(f"  Success rate: {metrics['success_rate']:.3f}")
         print(f"  Avg latency: {metrics['avg_latency']:.3f}s")
         print(f"  Avg energy: {metrics['total_energy_j']:.3f}J")
+        print(f"  Estimated energy: {estimated}")
+        if estimated:
+            print("  WARNING: Energy values are estimated (no hardware-backed measurement)")
         print(f"  Trials: {len(detail['trials'])}")
         print(f"  Task rows: {len(detail['tasks'])}")
         return
@@ -61,9 +65,11 @@ def main() -> None:
         return
 
     for summary in summaries:
+        estimated_note = " [ESTIMATED ENERGY]" if summary.get("estimated_energy") else ""
         print(
             f"- {summary['experiment_id']} | benchmark={summary['benchmark']} | framework={summary['framework']} "
             f"| model={summary['model_name']} | score={summary['avg_score']:.3f} | energy={summary['total_energy_j']:.2f}J"
+            f" | estimated={bool(summary.get('estimated_energy', False))}{estimated_note}"
         )
 
     metrics = [_summary_to_metrics(summary) for summary in summaries]
@@ -72,7 +78,14 @@ def main() -> None:
 
     visualizer = Visualizer()
     if len(metrics) >= 2:
-        visualizer.plot_pareto_frontier(metrics, output_path=str(output_dir / "pareto_frontier.png"))
+        point_labels = [
+            f"{s['framework']}:{s['model_name']}" for s in summaries
+        ]
+        visualizer.plot_pareto_frontier(
+            metrics,
+            output_path=str(output_dir / "pareto_frontier.png"),
+            labels=point_labels,
+        )
         print(f"Pareto plot written to {output_dir / 'pareto_frontier.png'}")
 
 

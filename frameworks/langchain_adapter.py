@@ -95,6 +95,8 @@ class LangChainAdapter(BaseAdapter):
 
     def reset(self) -> None:
         self.trace = []
+        self.executor = None
+        self.agent = None
 
     def _estimate_tokens(self, output: str, steps: List[Any]) -> int:
         intermediate_chars = sum(len(str(step)) for step in steps)

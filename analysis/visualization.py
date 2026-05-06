@@ -1,8 +1,11 @@
 """Visualization tools for benchmark results."""
 from __future__ import annotations
 
+import matplotlib
+matplotlib.use('Agg')
+
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -23,6 +26,7 @@ class Visualizer:
         x_metric: str = "total_energy_j",
         y_metric: str = "avg_score",
         output_path: str = "results/plots/pareto_frontier.png",
+        labels: Optional[List[str]] = None,
     ) -> None:
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -33,6 +37,17 @@ class Visualizer:
 
         plt.figure(figsize=(10, 6))
         plt.scatter(x_values, y_values, alpha=0.7, s=90)
+
+        if labels is not None:
+            for x_val, y_val, label in zip(x_values, y_values, labels):
+                plt.annotate(
+                    label,
+                    (x_val, y_val),
+                    textcoords="offset points",
+                    xytext=(5, 5),
+                    fontsize=8,
+                )
+
         if pareto_points:
             pareto_x, pareto_y = zip(*pareto_points)
             plt.plot(pareto_x, pareto_y, "r--", linewidth=2, label="Pareto frontier")

@@ -101,5 +101,17 @@ TOOL_REGISTRY: Dict[str, ToolSpec] = {
 
 
 def resolve_tools(tool_names: Iterable[str]) -> Dict[str, ToolSpec]:
-    """Return known tool specs for the requested tool names."""
-    return {name: TOOL_REGISTRY[name] for name in tool_names if name in TOOL_REGISTRY}
+    """Return tool specs for the requested tool names.
+
+    Raises:
+        ValueError: If any name in *tool_names* is not registered, naming the
+            missing tool and listing all available tool names.
+    """
+    names = list(tool_names)
+    unknown = [name for name in names if name not in TOOL_REGISTRY]
+    if unknown:
+        available = ", ".join(sorted(TOOL_REGISTRY))
+        raise ValueError(
+            f"Unknown tool(s): {unknown}. Available tools: {available}"
+        )
+    return {name: TOOL_REGISTRY[name] for name in names}
