@@ -1,5 +1,7 @@
 """AutoGen framework adapter."""
+import tempfile
 import time
+from pathlib import Path
 from typing import Any, Dict, List
 
 from .base_adapter import BaseAdapter
@@ -25,12 +27,24 @@ class AutoGenAdapter(BaseAdapter):
             "api_key": config.get("api_key"),
             "temperature": config.get("temperature", 0.7),
         }
+        if config.get("api_base"):
+            llm_config["base_url"] = config["api_base"]
 
         self.assistant = AssistantAgent(name="assistant", llm_config=llm_config)
+
+        # work_dir must be an existing directory on all platforms; use a
+        # per-process temp directory so parallel runs don't collide and the
+        # path is always valid on Windows, macOS, and Linux.
+        work_dir = Path(tempfile.gettempdir()) / "agenticbench_autogen"
+        work_dir.mkdir(parents=True, exist_ok=True)
+
         self.user_proxy = UserProxyAgent(
             name="user_proxy",
             human_input_mode="NEVER",
-            code_execution_config={"use_docker": False},
+            code_execution_config={
+                "use_docker": False,
+                "work_dir": str(work_dir),
+            },
         )
 
     def execute_task(self, task: BenchmarkTask) -> TaskResult:

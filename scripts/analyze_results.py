@@ -6,6 +6,8 @@ from analysis import Visualizer
 from core.models import BenchmarkMetrics
 from utils import ResultDatabase
 
+_RESULTS_DIR = Path("results")
+
 
 def _summary_to_metrics(summary: dict) -> BenchmarkMetrics:
     return BenchmarkMetrics(
@@ -32,8 +34,8 @@ def _summary_to_metrics(summary: dict) -> BenchmarkMetrics:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Analyze benchmark results")
-    parser.add_argument("--db-path", default="results/experiments.db", help="Path to results database")
-    parser.add_argument("--output-dir", default="results/plots", help="Output directory for plots")
+    parser.add_argument("--db-path", default=str(_RESULTS_DIR / "experiments.db"), help="Path to results database")
+    parser.add_argument("--output-dir", default=str(_RESULTS_DIR / "plots"), help="Output directory for plots")
     parser.add_argument("--experiment-id", help="Optional experiment id for detailed inspection")
     args = parser.parse_args()
 

@@ -1,0 +1,35 @@
+# AgenticBench — API experiment config
+# Endpoint: https://ellm.nrp-nautilus.io/v1
+#
+# API key is loaded automatically from a .env file in this directory
+# (or any parent directory).  The .env file should contain:
+#   OPENAI_API_KEY=<your-token>
+#
+# Available models at this endpoint (as of last check):
+#   gpt-oss, gemma, gemma-small   <- return normal content, good for benchmarks
+#   qwen3, qwen3-small            <- thinking models, need extra config
+#   glm-4.7, kimi, minimax-m2, olmo
+#
+# Change `model` to any of the above to compare systems.
+
+framework: langchain        # autogen | langchain
+model: gpt-oss
+agent_pattern: react
+temperature: 0.2
+max_iterations: 8
+timeout: 120
+num_trials: 1
+energy_backend: rapl        # falls back to FallbackMonitor on Windows/macOS
+random_seed: 42
+task_limit: 5               # small cap for a smoke run; remove or increase for real experiments
+task_shuffle: true
+
+api_key: YOUR_API_KEY_HERE  # replaced automatically from OPENAI_API_KEY env var / .env file
+api_base: https://ellm.nrp-nautilus.io/v1
+
+tools:
+  - wikipedia_search
+  - wikipedia_lookup
+  - python_calculator
+
+benchmark_options: {}

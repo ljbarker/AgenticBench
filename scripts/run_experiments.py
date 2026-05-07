@@ -1,10 +1,13 @@
 """Main script to run benchmark experiments."""
 import argparse
+from pathlib import Path
 
 from benchmarks import BENCHMARK_REGISTRY, get_benchmark_class
 from core.benchmark_runner import BenchmarkRunner
 from frameworks import FRAMEWORK_REGISTRY, get_framework_class
 from utils import ResultDatabase, load_config, setup_logging
+
+_RESULTS_DIR = Path("results")
 
 
 def main() -> None:
@@ -12,10 +15,10 @@ def main() -> None:
     parser.add_argument("--config", required=True, help="Path to config file")
     parser.add_argument("--benchmark", required=True, choices=sorted(BENCHMARK_REGISTRY), help="Benchmark to run")
     parser.add_argument("--framework", required=True, choices=sorted(FRAMEWORK_REGISTRY), help="Agent framework to use")
-    parser.add_argument("--data-path", default="./data", help="Path to benchmark data root")
+    parser.add_argument("--data-path", default=str(Path("data")), help="Path to benchmark data root")
     parser.add_argument("--subset", default="test", help="Benchmark subset name")
-    parser.add_argument("--db-path", default="results/experiments.db", help="Path to results database")
-    parser.add_argument("--log-file", default="results/experiment.log", help="Log file path")
+    parser.add_argument("--db-path", default=str(_RESULTS_DIR / "experiments.db"), help="Path to results database")
+    parser.add_argument("--log-file", default=str(_RESULTS_DIR / "experiment.log"), help="Log file path")
     args = parser.parse_args()
 
     logger = setup_logging(args.log_file)

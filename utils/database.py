@@ -8,14 +8,31 @@ from typing import Dict, List
 
 from core.models import BenchmarkMetrics, BenchmarkResult
 
+# Default database path expressed as a Path so it is constructed correctly on
+# all platforms (forward-slash literals work everywhere Python runs, but using
+# Path makes the intent explicit and avoids any future copy-paste errors).
+_DEFAULT_DB_PATH = Path("results") / "experiments.db"
+
 
 class ResultDatabase:
     """SQLite database for storing benchmark results."""
 
-    def __init__(self, db_path: str = "results/experiments.db"):
+    def __init__(self, db_path: str = str(_DEFAULT_DB_PATH)):
         self.db_path = db_path
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
+
+    def close(self) -> None:
+        """No-op kept for API symmetry; connections are opened per-operation.
+
+        On Windows, SQLite holds a file lock for the lifetime of each
+        ``sqlite3.Connection`` object.  Because ``ResultDatabase`` opens a new
+        connection for every public method and closes it via the context manager,
+        there is normally nothing to release here.  Callers that need to delete
+        the database file immediately after use (e.g. tests) should call this
+        method to make the intent explicit and to allow future implementations
+        that cache a connection to clean up correctly.
+        """
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.db_path)

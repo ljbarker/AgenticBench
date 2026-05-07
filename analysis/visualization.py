@@ -12,12 +12,22 @@ import seaborn as sns
 
 from core.models import BenchmarkMetrics, BenchmarkResult
 
+_PLOTS_DIR = Path("results") / "plots"
+
 
 class Visualizer:
     """Generate publication-quality visualizations."""
 
     def __init__(self, style: str = "seaborn-v0_8"):
-        plt.style.use(style)
+        # "seaborn-v0_8" was introduced in matplotlib 3.6; fall back gracefully
+        # on older installs so the class is usable on all platforms.
+        try:
+            plt.style.use(style)
+        except OSError:
+            try:
+                plt.style.use("seaborn")
+            except OSError:
+                pass  # use matplotlib defaults
         sns.set_palette("deep")
 
     def plot_pareto_frontier(
@@ -25,7 +35,7 @@ class Visualizer:
         results: List[BenchmarkMetrics],
         x_metric: str = "total_energy_j",
         y_metric: str = "avg_score",
-        output_path: str = "results/plots/pareto_frontier.png",
+        output_path: str = str(_PLOTS_DIR / "pareto_frontier.png"),
         labels: Optional[List[str]] = None,
     ) -> None:
         output = Path(output_path)
@@ -65,7 +75,7 @@ class Visualizer:
         self,
         results: List[BenchmarkResult],
         metric: str = "avg_score",
-        output_path: str = "results/plots/comparison.png",
+        output_path: str = str(_PLOTS_DIR / "comparison.png"),
     ) -> None:
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -86,7 +96,7 @@ class Visualizer:
     def plot_scaling_behavior(
         self,
         results: Dict[int, BenchmarkMetrics],
-        output_path: str = "results/plots/scaling_behavior.png",
+        output_path: str = str(_PLOTS_DIR / "scaling_behavior.png"),
     ) -> None:
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)

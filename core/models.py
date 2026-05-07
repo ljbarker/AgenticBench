@@ -114,6 +114,7 @@ class BenchmarkConfig:
     energy_backend: str = "rapl"
     agent_pattern: str = "default"
     api_key: Optional[str] = None
+    api_base: Optional[str] = None  # OpenAI-compatible base URL (e.g. http://localhost:11434/v1)
     tools: List[str] = field(default_factory=list)
     random_seed: int = 42
     task_limit: Optional[int] = None

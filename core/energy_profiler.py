@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import platform
 import subprocess
 import time
 from pathlib import Path
@@ -10,6 +11,8 @@ from typing import Any
 from .models import EnergyMetrics
 
 logger = logging.getLogger(__name__)
+
+_OS = platform.system()  # "Linux", "Darwin", "Windows"
 
 
 class EnergyProfiler:
@@ -22,23 +25,54 @@ class EnergyProfiler:
 
     def _validate_backend(self) -> bool:
         if self.backend == "rapl":
+            # RAPL is a Linux-only interface exposed via sysfs.
+            if _OS != "Linux":
+                logger.warning(
+                    "RAPL backend is only available on Linux (current OS: %s); "
+                    "using fallback energy estimation unless Perun supplies data",
+                    _OS,
+                )
+                return False
             rapl_file = Path("/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj")
             if rapl_file.exists():
                 logger.info("RAPL backend available")
                 return True
-            logger.warning("RAPL backend unavailable; using fallback energy estimation unless Perun supplies data")
+            logger.warning(
+                "RAPL sysfs interface not found; using fallback energy estimation "
+                "unless Perun supplies data"
+            )
             return False
 
         if self.backend == "nvidia-smi":
+            # nvidia-smi is available on Linux and Windows with an NVIDIA GPU;
+            # it does not exist on macOS (Apple Silicon uses a different stack).
             try:
-                subprocess.run(["nvidia-smi"], capture_output=True, check=True)
+                subprocess.run(
+                    ["nvidia-smi"],
+                    capture_output=True,
+                    check=True,
+                    timeout=10,
+                )
                 logger.info("nvidia-smi backend available")
                 return True
+            except FileNotFoundError:
+                logger.warning(
+                    "nvidia-smi not found on PATH (OS: %s); "
+                    "using fallback energy estimation unless Perun supplies data",
+                    _OS,
+                )
+                return False
             except Exception:
-                logger.warning("nvidia-smi backend unavailable; using fallback energy estimation unless Perun supplies data")
+                logger.warning(
+                    "nvidia-smi backend unavailable; "
+                    "using fallback energy estimation unless Perun supplies data"
+                )
                 return False
 
-        logger.warning("Unknown backend '%s'; using fallback energy estimation unless Perun supplies data", self.backend)
+        logger.warning(
+            "Unknown backend '%s'; using fallback energy estimation unless Perun supplies data",
+            self.backend,
+        )
         return False
 
     def start(self) -> None:

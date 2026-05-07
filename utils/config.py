@@ -10,6 +10,27 @@ from core.models import BenchmarkConfig
 _PLACEHOLDER_VALUES = {"YOUR_API_KEY_HERE", None, "", "null"}
 
 
+def _load_dotenv(search_dir: Path | None = None) -> None:
+    """Load key=value pairs from a .env file into os.environ.
+
+    Searches ``search_dir`` first, then each parent up to the filesystem root.
+    Values already present in the environment are never overwritten.
+    Surrounding quotes (single or double) are stripped from values.
+    """
+    start = Path(search_dir) if search_dir else Path.cwd()
+    for directory in [start, *start.parents]:
+        candidate = directory / ".env"
+        if candidate.exists():
+            for line in candidate.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                value = value.strip().strip('"').strip("'")
+                os.environ.setdefault(key.strip(), value)
+            return  # stop at the first .env found
+
+
 def _validate_required_fields(config_dict: dict) -> None:
     """Validate that required fields are present and non-empty strings."""
     for field in ("framework", "model"):
@@ -19,8 +40,16 @@ def _validate_required_fields(config_dict: dict) -> None:
 
 
 def load_config(config_path: str) -> BenchmarkConfig:
-    """Load configuration from YAML file."""
-    with open(config_path, "r", encoding="utf-8") as handle:
+    """Load configuration from YAML file.
+
+    Automatically loads a ``.env`` file from the config file's directory or
+    any parent directory before resolving the API key, so callers do not need
+    to pre-populate environment variables manually.
+    """
+    config_path_obj = Path(config_path)
+    _load_dotenv(config_path_obj.parent)
+
+    with open(config_path_obj, "r", encoding="utf-8") as handle:
         config_dict = yaml.safe_load(handle) or {}
 
     api_key = config_dict.get("api_key")

@@ -464,19 +464,25 @@ def test_property_8_database_round_trip(result):
     """Property 8: save_result then get_experiment_detail recovers all key fields.
     Validates: Requirements 9.2
     """
-    with tempfile.TemporaryDirectory() as tmpdir:
+    # On Windows, SQLite holds a file lock until the connection is released.
+    # We call db.close() explicitly before the TemporaryDirectory context exits
+    # so the cleanup can delete the .db file on all platforms.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = os.path.join(tmpdir, "test.db")
         db = ResultDatabase(db_path)
-        db.save_result(result)
+        try:
+            db.save_result(result)
 
-        detail = db.get_experiment_detail(result.experiment_id)
+            detail = db.get_experiment_detail(result.experiment_id)
 
-        assert detail["experiment"]["experiment_id"] == result.experiment_id
-        assert detail["experiment"]["framework"] == result.framework
-        assert detail["experiment"]["model_name"] == result.model_name
-        assert detail["experiment"]["benchmark"] == result.benchmark_name
-        assert abs(detail["metrics"]["avg_score"] - result.metrics.avg_score) < 1e-9
-        assert abs(detail["metrics"]["total_energy_j"] - result.metrics.total_energy_j) < 1e-9
+            assert detail["experiment"]["experiment_id"] == result.experiment_id
+            assert detail["experiment"]["framework"] == result.framework
+            assert detail["experiment"]["model_name"] == result.model_name
+            assert detail["experiment"]["benchmark"] == result.benchmark_name
+            assert abs(detail["metrics"]["avg_score"] - result.metrics.avg_score) < 1e-9
+            assert abs(detail["metrics"]["total_energy_j"] - result.metrics.total_energy_j) < 1e-9
+        finally:
+            db.close()
 
 
 # ---------------------------------------------------------------------------
