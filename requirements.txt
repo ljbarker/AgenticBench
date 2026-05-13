@@ -7,14 +7,17 @@ sqlalchemy>=2.0.0
 pyyaml>=6.0
 
 # Agent frameworks
-pyautogen>=0.2.0
-langchain>=0.1.0
-langchain-openai>=0.0.5
+# AutoGen 0.4.x (replaces pyautogen 0.2.x which is no longer on PyPI)
+autogen-agentchat>=0.4.0
+autogen-ext[openai]>=0.4.0
+# LangChain 1.x (LangGraph-based)
+langchain>=1.0.0
+langchain-openai>=1.0.0
 
 # LLM backends
+openai>=2.0.0
 transformers>=4.35.0
 torch>=2.1.0
-openai>=1.0.0
 
 # Benchmarks
 numpy>=1.24.0

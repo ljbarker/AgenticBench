@@ -22,4 +22,15 @@ class BaseAdapter(ABC):
 
     @abstractmethod
     def reset(self) -> None:
-        """Reset agent state between tasks."""
+        """Clear per-task state (trace, message history) between tasks.
+
+        Must NOT destroy the agent or executor — those are reused across tasks
+        within a trial.  Use teardown() to release them at the end of a trial.
+        """
+
+    def teardown(self) -> None:
+        """Release agent resources at the end of a trial.
+
+        Default implementation is a no-op.  Subclasses that hold expensive
+        resources (LLM connections, executor threads, etc.) should override.
+        """

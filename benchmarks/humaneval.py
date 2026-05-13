@@ -1,10 +1,39 @@
 """HumanEval code generation benchmark."""
 import json
 import re
-from typing import List
+import threading
+from typing import Any, List
 
 from .base_benchmark import BaseBenchmark
 from core.models import BenchmarkTask
+
+_EXEC_TIMEOUT_SECONDS = 10
+
+
+def _exec_with_timeout(code: str, test: str, timeout: int = _EXEC_TIMEOUT_SECONDS) -> bool:
+    """Execute *code* then *test* in a shared namespace, with a timeout.
+
+    Returns True if both execute without raising, False otherwise.
+    Uses a daemon thread so it works on all platforms (no SIGALRM on Windows).
+    """
+    result: List[Any] = [False, None]  # [success, exception]
+
+    def _run() -> None:
+        try:
+            ns: dict = {}
+            exec(code, ns)   # noqa: S102
+            exec(test, ns)   # noqa: S102
+            result[0] = True
+        except Exception as exc:
+            result[1] = exc
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        # Thread is still running — timed out
+        return False
+    return result[0]
 
 
 class HumanEvalBenchmark(BaseBenchmark):
@@ -58,9 +87,11 @@ class HumanEvalBenchmark(BaseBenchmark):
 
     def evaluate(self, prediction: str, ground_truth: dict) -> float:
         try:
-            exec_globals = {}
-            exec(prediction, exec_globals)
-            exec(ground_truth.get("test", ""), exec_globals)
-            return 1.0
+            passed = _exec_with_timeout(
+                prediction,
+                ground_truth.get("test", ""),
+                timeout=_EXEC_TIMEOUT_SECONDS,
+            )
+            return 1.0 if passed else 0.0
         except Exception:
             return 0.0

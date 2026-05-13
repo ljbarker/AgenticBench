@@ -1,25 +1,20 @@
 # AgenticBench — Local model experiment config
-# Uses a locally-served OpenAI-compatible endpoint (e.g. Ollama, LM Studio,
-# llama.cpp server, vLLM, or any other server that speaks the OpenAI Chat API).
+# Uses a locally-served OpenAI-compatible endpoint (Ollama by default).
 #
-# Start your local server first, then run the experiment.
+# Setup:
+#   1. Install Ollama: https://ollama.com/download
+#   2. ollama serve          (starts on http://localhost:11434)
+#   3. ollama pull llama3.2  (or any model you want to test)
+#   4. Run the experiment:
 #
-# Example with Ollama:
-#   ollama serve                        # starts on http://localhost:11434
-#   ollama pull llama3.2                # or any model you want to test
-#
-# Example with LM Studio:
-#   Open LM Studio → Local Server tab → Start Server (default: http://localhost:1234)
-#
-# The adapter reads `api_base` and passes it to the underlying client so all
-# traffic goes to your local endpoint instead of api.openai.com.
-#
-# NOTE: local models do not require a real API key; the placeholder below is
-# accepted by most local servers.  If your server requires a specific value,
-# set it here or via OPENAI_API_KEY.
+#   python scripts\run_experiments.py \
+#     --config configs\local_config.yaml \
+#     --benchmark hotpotqa \
+#     --framework langchain \
+#     --data-path .\data
 
-framework: autogen          # autogen | langchain
-model: llama3.2             # must match the model name your local server expects
+framework: langchain        # langchain | autogen
+model: llama3.2             # must match the model name your Ollama server has
 agent_pattern: react
 temperature: 0.2
 max_iterations: 8
@@ -30,13 +25,11 @@ random_seed: 42
 task_limit: 5               # start small — local inference is slow
 task_shuffle: true
 
-api_key: local-no-key-needed
+api_key: ollama             # Ollama ignores the key; any non-empty string works
 
-# Base URL for your local OpenAI-compatible server.
-# Uncomment and set the correct port for your server:
-# api_base: http://localhost:11434/v1   # Ollama
-# api_base: http://localhost:1234/v1    # LM Studio
-# api_base: http://localhost:8000/v1    # vLLM default
+api_base: http://localhost:11434/v1   # Ollama default
+# api_base: http://localhost:1234/v1  # LM Studio default
+# api_base: http://localhost:8000/v1  # vLLM default
 
 tools:
   - wikipedia_search

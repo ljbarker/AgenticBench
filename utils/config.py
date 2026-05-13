@@ -15,7 +15,8 @@ def _load_dotenv(search_dir: Path | None = None) -> None:
 
     Searches ``search_dir`` first, then each parent up to the filesystem root.
     Values already present in the environment are never overwritten.
-    Surrounding quotes (single or double) are stripped from values.
+    Surrounding quotes (single or double) are stripped from values so both
+    ``KEY=value`` and ``KEY="value"`` work correctly.
     """
     start = Path(search_dir) if search_dir else Path.cwd()
     for directory in [start, *start.parents]:

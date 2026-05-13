@@ -40,6 +40,11 @@ class BenchmarkRunner:
         trial_results: List[TrialResult] = []
         for trial_index in range(num_trials):
             logger.info("Starting trial %s/%s", trial_index + 1, num_trials)
+            # Re-initialize the adapter before each trial so that teardown()
+            # at the end of the previous trial does not leave it in a broken
+            # state for subsequent trials.
+            if trial_index > 0:
+                agent_adapter.initialize_agent(self.config.to_dict())
             trial_results.append(self._run_single_trial(benchmark, agent_adapter, selected_tasks, trial_index))
 
         aggregate_metrics = self.metrics_collector.aggregate_trial_metrics(trial_results)
@@ -69,6 +74,7 @@ class BenchmarkRunner:
 
         duration = time.time() - start_time
         energy_data = self.energy_profiler.stop()
+        agent_adapter.teardown()
         metrics = self.metrics_collector.collect_metrics(task_results, energy_data, duration)
         return TrialResult(
             trial_index=trial_index,

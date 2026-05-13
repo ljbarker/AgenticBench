@@ -1,74 +1,199 @@
-"""AutoGen framework adapter."""
-import tempfile
+"""AutoGen framework adapter.
+
+Supports AutoGen 0.4.x (autogen-agentchat / autogen-ext) as the primary path.
+The 0.4.x API is async-first; we bridge to the synchronous BenchmarkRunner
+interface via ``asyncio.run()`` (or a running loop if one already exists).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
 import time
-from pathlib import Path
+import warnings
 from typing import Any, Dict, List
 
 from .base_adapter import BaseAdapter
 from core.models import BenchmarkTask, TaskResult
 
+logger = logging.getLogger(__name__)
+
+# Suppress AutoGen's "Resolved model mismatch" warning for non-standard model names.
+warnings.filterwarnings(
+    "ignore",
+    message="Resolved model mismatch",
+    category=UserWarning,
+)
+
+# Default model capabilities for non-standard model names.
+# AutoGen 0.4.x requires this when the model is not in its built-in registry.
+_DEFAULT_MODEL_INFO: Dict[str, Any] = {
+    "vision": False,
+    "function_calling": True,
+    "json_output": True,
+    "family": "unknown",
+    "structured_output": False,
+}
+
+
+def _run_async(coro):
+    """Run a coroutine synchronously, handling already-running event loops."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop is not None and loop.is_running():
+        # We're inside an existing event loop (e.g. Jupyter).
+        # Use a new thread to avoid blocking.
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(asyncio.run, coro)
+            return future.result()
+    else:
+        return asyncio.run(coro)
+
 
 class AutoGenAdapter(BaseAdapter):
-    """Adapter for Microsoft AutoGen framework."""
+    """Adapter for Microsoft AutoGen 0.4.x framework."""
 
-    def __init__(self):
-        self.assistant = None
-        self.user_proxy = None
+    def __init__(self) -> None:
+        self._client = None         # OpenAIChatCompletionClient
+        self._agent = None          # AssistantAgent
         self.trace: List[Dict[str, Any]] = []
+        self._config: Dict[str, Any] = {}
+
+    # ---------------------------------------------------------------------- #
+    # Initialization                                                           #
+    # ---------------------------------------------------------------------- #
 
     def initialize_agent(self, config: Dict[str, Any]) -> None:
-        try:
-            from autogen import AssistantAgent, UserProxyAgent
-        except ImportError as exc:
-            raise ImportError("AutoGen not installed. Install with: pip install pyautogen") from exc
+        self._config = config
 
-        llm_config = {
+        try:
+            from autogen_ext.models.openai import OpenAIChatCompletionClient
+        except ImportError as exc:
+            raise ImportError(
+                "autogen-ext[openai] not installed. "
+                "Install with: pip install autogen-agentchat autogen-ext[openai]"
+            ) from exc
+
+        try:
+            from autogen_agentchat.agents import AssistantAgent
+        except ImportError as exc:
+            raise ImportError(
+                "autogen-agentchat not installed. "
+                "Install with: pip install autogen-agentchat autogen-ext[openai]"
+            ) from exc
+
+        # Build tool list from the tool registry
+        tools = self._build_tools(config.get("tools", []))
+
+        client_kwargs: Dict[str, Any] = {
             "model": config.get("model", "gpt-4"),
             "api_key": config.get("api_key"),
-            "temperature": config.get("temperature", 0.7),
+            "model_info": _DEFAULT_MODEL_INFO,
         }
         if config.get("api_base"):
-            llm_config["base_url"] = config["api_base"]
+            client_kwargs["base_url"] = config["api_base"]
 
-        self.assistant = AssistantAgent(name="assistant", llm_config=llm_config)
-
-        # work_dir must be an existing directory on all platforms; use a
-        # per-process temp directory so parallel runs don't collide and the
-        # path is always valid on Windows, macOS, and Linux.
-        work_dir = Path(tempfile.gettempdir()) / "agenticbench_autogen"
-        work_dir.mkdir(parents=True, exist_ok=True)
-
-        self.user_proxy = UserProxyAgent(
-            name="user_proxy",
-            human_input_mode="NEVER",
-            code_execution_config={
-                "use_docker": False,
-                "work_dir": str(work_dir),
-            },
+        self._client = OpenAIChatCompletionClient(**client_kwargs)
+        self._agent = AssistantAgent(
+            name="assistant",
+            model_client=self._client,
+            tools=tools if tools else None,
+            system_message=(
+                "You are a helpful assistant. Use the available tools when needed. "
+                "Reply with TERMINATE when the task is complete."
+            ),
         )
 
+    def _build_tools(self, tool_names: List[str]) -> List[Any]:
+        """Convert tool registry entries to AutoGen FunctionTool objects."""
+        if not tool_names:
+            return []
+        try:
+            from autogen_core.tools import FunctionTool
+            from utils.tool_registry import resolve_tools
+            tool_specs = resolve_tools(tool_names)
+            return [
+                FunctionTool(spec.func, name=spec.name, description=spec.description)
+                for spec in tool_specs.values()
+            ]
+        except Exception as exc:
+            logger.warning("Could not build AutoGen tools: %s", exc)
+            return []
+
+    # ---------------------------------------------------------------------- #
+    # Task execution                                                           #
+    # ---------------------------------------------------------------------- #
+
     def execute_task(self, task: BenchmarkTask) -> TaskResult:
-        if self.assistant is None or self.user_proxy is None:
+        if self._agent is None:
             raise RuntimeError("AutoGenAdapter must be initialized before executing tasks")
+        return _run_async(self._execute_task_async(task))
+
+    async def _execute_task_async(self, task: BenchmarkTask) -> TaskResult:
+        from autogen_agentchat.conditions import TextMentionTermination, MaxMessageTermination
+        from autogen_agentchat.teams import RoundRobinGroupChat
 
         start_time = time.time()
         try:
-            self.user_proxy.initiate_chat(self.assistant, message=task.prompt)
-            messages = list(self.user_proxy.chat_messages.get(self.assistant, []))
-            self.trace = messages
-            final_response = messages[-1].get("content", "") if messages else ""
+            max_turns = self._config.get("max_iterations", 10) * 2 + 2
+            termination = (
+                TextMentionTermination("TERMINATE")
+                | MaxMessageTermination(max_turns)
+            )
+            team = RoundRobinGroupChat([self._agent], termination_condition=termination)
+
+            result = await team.run(task=task.prompt)
+            messages = result.messages
+
+            # Build trace from message list
+            self.trace = []
+            tool_calls_count = 0
+            for msg in messages:
+                source = getattr(msg, "source", "")
+                content = getattr(msg, "content", "")
+                # ToolCallRequestEvent / ToolCallExecutionEvent in 0.4.x
+                msg_type = type(msg).__name__
+                if "ToolCallRequest" in msg_type:
+                    calls = getattr(msg, "content", [])
+                    for call in (calls if isinstance(calls, list) else []):
+                        tool_calls_count += 1
+                        self.trace.append({
+                            "tool": getattr(call, "name", None),
+                            "tool_input": getattr(call, "arguments", None),
+                            "observation": None,
+                        })
+                elif "ToolCallExecution" in msg_type:
+                    results = getattr(msg, "content", [])
+                    for res in (results if isinstance(results, list) else []):
+                        for entry in reversed(self.trace):
+                            if entry["observation"] is None:
+                                entry["observation"] = getattr(res, "content", str(res))
+                                break
+
+            # Final answer: last assistant message (strip TERMINATE)
+            output = ""
+            for msg in reversed(messages):
+                if getattr(msg, "source", "") == "assistant":
+                    raw = getattr(msg, "content", "") or ""
+                    output = raw.replace("TERMINATE", "").strip()
+                    break
+
             return TaskResult(
                 task_id=task.id,
-                output=final_response,
+                output=output,
                 success=False,
                 score=0.0,
                 num_turns=len(messages),
-                trace=messages,
+                trace=self.trace,
                 latency=time.time() - start_time,
                 tokens=self._estimate_tokens(messages),
-                tool_calls=self._count_tool_calls(messages),
+                tool_calls=tool_calls_count,
             )
         except Exception as exc:
+            logger.exception("AutoGen execution failed for task %s", task.id)
             return TaskResult(
                 task_id=task.id,
                 output="",
@@ -80,17 +205,27 @@ class AutoGenAdapter(BaseAdapter):
                 error=str(exc),
             )
 
+    # ---------------------------------------------------------------------- #
+    # Lifecycle                                                                #
+    # ---------------------------------------------------------------------- #
+
     def get_trace(self) -> List[Dict[str, Any]]:
         return list(self.trace)
 
     def reset(self) -> None:
+        """Clear per-task trace between tasks; preserve the agent."""
         self.trace = []
-        if self.user_proxy is not None:
-            self.user_proxy.reset()
 
-    def _estimate_tokens(self, messages: List[Dict[str, Any]]) -> int:
-        total_chars = sum(len(message.get("content", "") or "") for message in messages)
+    def teardown(self) -> None:
+        """Release agent resources at the end of a trial."""
+        self.trace = []
+        self._agent = None
+        self._client = None
+
+    # ---------------------------------------------------------------------- #
+    # Helpers                                                                  #
+    # ---------------------------------------------------------------------- #
+
+    def _estimate_tokens(self, messages: list) -> int:
+        total_chars = sum(len(str(getattr(m, "content", "") or "")) for m in messages)
         return total_chars // 4
-
-    def _count_tool_calls(self, messages: List[Dict[str, Any]]) -> int:
-        return sum(1 for message in messages if message.get("role") in {"function", "tool"})
