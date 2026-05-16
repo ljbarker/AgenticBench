@@ -147,11 +147,39 @@ class LangChainAdapter(BaseAdapter):
 
     def _execute_graph(self, task: BenchmarkTask) -> TaskResult:
         """Execute using the LangChain 1.x LangGraph-based agent."""
+        import concurrent.futures
         start_time = time.time()
-        try:
-            result = self.agent.invoke(
-                {"messages": [{"role": "user", "content": task.prompt}]}
+        timeout = self._config.get("timeout", 120)
+
+        def _invoke():
+            return self.agent.invoke(
+                {"messages": [{"role": "user", "content": task.prompt}]},
+                config={"recursion_limit": self._config.get("max_iterations", 10) * 4 + 10},
             )
+
+        try:
+            # Use a daemon-thread executor so it doesn't block process exit.
+            # shutdown(wait=False) returns immediately even if the thread is stuck.
+            executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            future = executor.submit(_invoke)
+            executor.shutdown(wait=False)  # don't block on thread completion
+
+            try:
+                result = future.result(timeout=timeout)
+            except concurrent.futures.TimeoutError:
+                logger.warning("Task %s timed out after %ss", task.id, timeout)
+                future.cancel()
+                return TaskResult(
+                    task_id=task.id,
+                    output="",
+                    success=False,
+                    score=0.0,
+                    num_turns=0,
+                    trace=[],
+                    latency=time.time() - start_time,
+                    error=f"Task timed out after {timeout}s",
+                )
+
             messages = result.get("messages", [])
 
             # Build a flat trace from the message list
@@ -181,8 +209,10 @@ class LangChainAdapter(BaseAdapter):
             for msg in reversed(messages):
                 msg_type = getattr(msg, "type", type(msg).__name__)
                 if msg_type == "ai":
-                    output = getattr(msg, "content", "") or ""
-                    break
+                    content = getattr(msg, "content", "") or ""
+                    if content.strip():
+                        output = content
+                        break
 
             return TaskResult(
                 task_id=task.id,

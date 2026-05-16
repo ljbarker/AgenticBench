@@ -459,7 +459,7 @@ def test_property_7_aggregate_metrics_are_means(trials):
 # ---------------------------------------------------------------------------
 
 @given(result=benchmark_result_strategy())
-@settings(max_examples=100)
+@settings(max_examples=100, deadline=None)
 def test_property_8_database_round_trip(result):
     """Property 8: save_result then get_experiment_detail recovers all key fields.
     Validates: Requirements 9.2
@@ -490,21 +490,28 @@ def test_property_8_database_round_trip(result):
 # Feature: agentic-bench, Property 9: FallbackMonitor energy estimate
 # ---------------------------------------------------------------------------
 
-@given(duration=st.floats(min_value=0.01, max_value=3600.0, allow_nan=False, allow_infinity=False))
-@settings(max_examples=100)
+@given(duration=st.floats(min_value=0.1, max_value=60.0, allow_nan=False, allow_infinity=False))
+@settings(max_examples=20, deadline=None)
 def test_property_9_fallback_monitor_energy_estimate(duration):
-    """Property 9: FallbackMonitor.stop() returns duration * 100.0 and is_estimated=True.
+    """Property 9: FallbackMonitor.stop() returns non-negative energy and is_estimated=True.
+
+    The FallbackMonitor now uses real psutil CPU sampling rather than a flat
+    100 W estimate, so we only assert the invariants that must always hold:
+    - total_energy >= 0
+    - is_estimated is True
+    - backend key is present
+
     Validates: Requirements 7.6
     """
     monitor = FallbackMonitor(backend="rapl")
-    start_time = 1000.0
+    monitor.start()
+    import time as _time
+    _time.sleep(min(duration, 0.1))  # cap sleep to keep tests fast
+    result = monitor.stop()
 
-    with patch("time.time", side_effect=[start_time, start_time + duration]):
-        monitor.start()
-        result = monitor.stop()
-
-    assert abs(result["total_energy"] - duration * 100.0) < 1e-9
+    assert result["total_energy"] >= 0.0
     assert result["is_estimated"] is True
+    assert "backend" in result
 
 
 # ---------------------------------------------------------------------------

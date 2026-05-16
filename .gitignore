@@ -23,6 +23,11 @@ wheels/
 .installed.cfg
 *.egg
 
+# Virtual environments (all of them)
+.venv/
+.venv_linux/
+.venv_*/
+
 # IDE
 .vscode/
 .idea/
@@ -50,5 +55,14 @@ config_local.yaml
 .DS_Store
 Thumbs.db
 
-# Refernce Papers/Proposals
+# Reference Papers/Proposals
 *.pdf
+
+# Hypothesis test database
+.hypothesis/
+
+# Pytest cache
+.pytest_cache/
+
+# Jupyter checkpoints
+.ipynb_checkpoints/

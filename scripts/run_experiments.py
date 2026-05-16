@@ -1,4 +1,8 @@
 """Main script to run benchmark experiments."""
+import warnings
+import gc
+# Suppress known harmless third-party warnings before any imports
+warnings.filterwarnings("ignore")  # suppress all during imports
 import argparse
 from pathlib import Path
 
@@ -22,6 +26,10 @@ def main() -> None:
     args = parser.parse_args()
 
     logger = setup_logging(args.log_file)
+    # Re-enable warnings after imports (setup_logging applies targeted filters)
+    import warnings as _w
+    _w.resetwarnings()
+    _w.filterwarnings("ignore", category=ResourceWarning)  # suppress SSL socket warnings
     logger.info("Starting experiment: benchmark=%s framework=%s", args.benchmark, args.framework)
 
     config = load_config(args.config)

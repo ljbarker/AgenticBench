@@ -1,0 +1,84 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "agenticbench"
+version = "0.1.0"
+description = "A modular benchmark harness for evaluating agentic AI systems on performance and energy consumption"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Logan Barker", email = "lbarker@calpoly.edu" }
+]
+keywords = ["agentic-ai", "benchmarking", "energy", "llm", "evaluation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+requires-python = ">=3.10"
+dependencies = [
+    "psutil>=5.9.0",
+    "pydantic>=2.0.0",
+    "pyyaml>=6.0",
+    "numpy>=1.24.0",
+    "pandas>=2.0.0",
+    "matplotlib>=3.7.0",
+    "seaborn>=0.12.0",
+    "scipy>=1.11.0",
+    "scikit-learn>=1.3.0",
+    "wikipedia-api>=0.6.0",
+]
+
+[project.optional-dependencies]
+langchain = [
+    "langchain>=1.0.0",
+    "langchain-openai>=1.0.0",
+    "openai>=2.0.0",
+]
+autogen = [
+    "autogen-agentchat>=0.4.0",
+    "autogen-ext[openai]>=0.4.0",
+]
+energy = [
+    "perun>=0.6.0",
+    "nvidia-ml-py3>=7.352.0",
+]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-cov>=4.1.0",
+    "hypothesis>=6.0.0",
+    "jupyter>=1.0.0",
+    "ipykernel>=6.0.0",
+]
+all = [
+    "agenticbench[langchain,autogen,energy,dev]",
+]
+
+[project.scripts]
+agenticbench-run = "scripts.run_experiments:main"
+agenticbench-analyze = "scripts.analyze_results:main"
+
+[project.urls]
+Repository = "https://github.com/loganbarker/agenticbench"
+"Bug Tracker" = "https://github.com/loganbarker/agenticbench/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["benchmarks*", "core*", "frameworks*", "utils*", "analysis*", "scripts*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+
+[tool.coverage.run]
+source = ["benchmarks", "core", "frameworks", "utils", "analysis"]
+omit = ["tests/*", "scripts/*"]

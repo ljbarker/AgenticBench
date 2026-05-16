@@ -103,7 +103,11 @@ class AutoGenAdapter(BaseAdapter):
             tools=tools if tools else None,
             system_message=(
                 "You are a helpful assistant. Use the available tools when needed. "
-                "Reply with TERMINATE when the task is complete."
+                "When solving math problems, always end your response with:\n"
+                "[ANSWER] <your final answer>\n"
+                "When answering questions, always end with:\n"
+                "[ANSWER] <your answer>\n"
+                "Reply with TERMINATE after providing your answer."
             ),
         )
 
@@ -173,13 +177,26 @@ class AutoGenAdapter(BaseAdapter):
                                 entry["observation"] = getattr(res, "content", str(res))
                                 break
 
-            # Final answer: last assistant message (strip TERMINATE)
+            # Final answer: search all assistant messages for [ANSWER] tag first,
+            # then fall back to the last assistant message (strip TERMINATE).
             output = ""
-            for msg in reversed(messages):
+            import re as _re
+            # First pass: look for explicit [ANSWER] tag in any assistant message
+            for msg in messages:
                 if getattr(msg, "source", "") == "assistant":
                     raw = getattr(msg, "content", "") or ""
-                    output = raw.replace("TERMINATE", "").strip()
-                    break
+                    m = _re.search(r"\[ANSWER\]\s*(.+?)(?:\n|TERMINATE|$)", raw, _re.IGNORECASE)
+                    if m:
+                        output = raw.replace("TERMINATE", "").strip()
+                        break
+            # Second pass: use last assistant message if no [ANSWER] found
+            if not output:
+                for msg in reversed(messages):
+                    if getattr(msg, "source", "") == "assistant":
+                        raw = getattr(msg, "content", "") or ""
+                        output = raw.replace("TERMINATE", "").strip()
+                        if output:
+                            break
 
             return TaskResult(
                 task_id=task.id,

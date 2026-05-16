@@ -1,14 +1,17 @@
 """MATH mathematical reasoning benchmark."""
+from __future__ import annotations
+
 import json
 import re
-from typing import List
+from fractions import Fraction
+from typing import List, Optional
 
 from .base_benchmark import BaseBenchmark
 from core.models import BenchmarkTask
 
 
 class MATHBenchmark(BaseBenchmark):
-    """Mathematical reasoning benchmark."""
+    """Mathematical reasoning benchmark (Hendrycks et al. 2021)."""
 
     benchmark_name = "math"
 
@@ -32,69 +35,112 @@ class MATHBenchmark(BaseBenchmark):
                         ground_truth=item["solution"],
                         difficulty=item.get("level"),
                         tools=["python_calculator"],
-                        metadata={"source": "MATH"},
+                        metadata={"source": "MATH", "type": item.get("type", "")},
                     )
                 )
         return tasks
 
     def _format_prompt(self, problem: str) -> str:
         return (
-            "Solve the following mathematical reasoning problem.\n\n"
-            f"{problem}\n\n"
-            "Show your reasoning if needed and finish with '[ANSWER] <final answer>'."
+            "Solve the following math problem. Show your work step by step.\n\n"
+            f"Problem: {problem}\n\n"
+            "Instructions:\n"
+            "1. Work through the problem carefully.\n"
+            "2. On the LAST LINE of your response, write ONLY:\n"
+            "   [ANSWER] <your final answer>\n\n"
+            "Examples of valid final lines:\n"
+            "  [ANSWER] 42\n"
+            "  [ANSWER] -3/4\n"
+            "  [ANSWER] \\frac{3}{4}\n"
+            "  [ANSWER] 2\\sqrt{3}\n"
+            "  [ANSWER] \\frac{1}{2}\n\n"
+            "Do NOT include units, explanations, or extra text after [ANSWER]."
         )
 
     def normalize_prediction(self, prediction: str) -> str:
-        """Extract and normalize the predicted answer."""
-        match = re.search(r"\[ANSWER\]\s*(.+)", prediction, re.IGNORECASE | re.DOTALL)
+        """Extract and normalize the predicted answer from model output.
+
+        Tries multiple extraction strategies in priority order so that models
+        which don't follow the [ANSWER] format exactly still get credit.
+        """
+        if not prediction or not prediction.strip():
+            return ""
+
+        # 1. [ANSWER] tag (preferred format)
+        match = re.search(r"\[ANSWER\]\s*(.+?)(?:\n|$)", prediction, re.IGNORECASE)
         if match:
-            prediction = match.group(1)
-        return self._normalize_answer(prediction)
+            return self._normalize_math(match.group(1).strip())
+
+        # 2. \boxed{} in the output (model used LaTeX answer format)
+        boxed = self._extract_boxed(prediction)
+        if boxed:
+            return self._normalize_math(boxed)
+
+        # 3. "the answer is X" / "= X" at end of sentence
+        ans_match = re.search(
+            r"(?:the\s+)?(?:final\s+)?answer\s+is\s*[:\s=]\s*\$?([^$\n.]+)\$?",
+            prediction, re.IGNORECASE
+        )
+        if ans_match:
+            return self._normalize_math(ans_match.group(1).strip())
+
+        # 4. "= X" at the end of the last math line (e.g. "... = 42")
+        eq_match = re.search(r"=\s*\$?([^$\n=]+)\$?\s*$", prediction, re.MULTILINE)
+        if eq_match:
+            candidate = eq_match.group(1).strip()
+            # Only use if it looks like a math answer (not a full sentence)
+            if len(candidate) < 50 and not re.search(r'\b(the|is|are|was|were)\b', candidate, re.I):
+                return self._normalize_math(candidate)
+
+        # 5. Last non-empty line (last resort)
+        lines = [l.strip() for l in prediction.splitlines() if l.strip()]
+        if lines:
+            last = lines[-1]
+            # Skip lines that look like prose
+            if len(last) < 100:
+                return self._normalize_math(last)
+            # Try to extract a number/expression from the last line
+            num_match = re.search(r'[-+]?\d+(?:[./]\d+)?(?:\s*[+\-*/]\s*\d+)*', last)
+            if num_match:
+                return self._normalize_math(num_match.group(0))
+
+        return ""
 
     def evaluate(self, prediction: str, ground_truth: str) -> float:
-        """Compare normalized prediction against the ground-truth answer.
+        """Compare normalized prediction against the ground-truth answer."""
+        # prediction is already normalized by normalize_prediction
+        norm_pred = prediction  # already normalized by evaluate_task pipeline
 
-        The ground_truth field in the MATH dataset is the full solution string
-        (e.g. "The answer is $\\frac{3}{4}$").  We extract the final answer
-        from it (preferring \\boxed{} notation) before comparing.
+        # Extract answer from the full solution string
+        gt_answer = self._extract_answer_from_solution(ground_truth)
+        norm_gt = self._normalize_math(gt_answer)
 
-        If no structured answer can be extracted (e.g. the ground truth is
-        already a bare answer string), we fall back to normalizing it directly.
-        """
-        normalized_pred = self._normalize_answer(prediction)
-
-        # Try to extract a structured answer from the solution
-        extracted = self._extract_answer_from_solution(ground_truth)
-        normalized_gt_extracted = self._normalize_answer(extracted)
-        if normalized_pred == normalized_gt_extracted:
+        if self._answers_equal(norm_pred, norm_gt):
             return 1.0
 
-        # Also try comparing directly against the normalized ground truth
-        # (handles cases where ground_truth is already a bare answer)
-        normalized_gt_direct = self._normalize_answer(ground_truth)
-        if normalized_pred == normalized_gt_direct:
+        # Also try direct comparison against the full solution (rare fallback)
+        norm_gt_full = self._normalize_math(ground_truth)
+        if self._answers_equal(norm_pred, norm_gt_full):
             return 1.0
 
         return 0.0
 
     # ---------------------------------------------------------------------- #
-    # Helpers                                                                  #
+    # Answer extraction                                                        #
     # ---------------------------------------------------------------------- #
 
     def _extract_answer_from_solution(self, solution: str) -> str:
         r"""Extract the final answer from a MATH solution string.
 
-        Tries, in order:
-        1. Last ``\boxed{...}`` expression (standard MATH format)
+        Priority:
+        1. Last ``\boxed{...}`` expression
         2. Text after the last ``=`` on the last non-empty line
-        3. The full solution string (fallback — will rarely match)
+        3. The full solution string
         """
-        # 1. \boxed{...} — handles nested braces
         boxed = self._extract_boxed(solution)
         if boxed is not None:
             return boxed
 
-        # 2. Last line, text after final "="
         lines = [l.strip() for l in solution.splitlines() if l.strip()]
         if lines:
             last = lines[-1]
@@ -104,9 +150,8 @@ class MATHBenchmark(BaseBenchmark):
 
         return solution
 
-    def _extract_boxed(self, text: str) -> str | None:
+    def _extract_boxed(self, text: str) -> Optional[str]:
         r"""Return the content of the last ``\boxed{...}`` in *text*, or None."""
-        # Find all \boxed{ occurrences and extract the matching braced content
         results = []
         for m in re.finditer(r"\\boxed\{", text):
             start = m.end()
@@ -119,22 +164,190 @@ class MATHBenchmark(BaseBenchmark):
                     depth -= 1
                 i += 1
             if depth == 0:
-                results.append(text[start : i - 1])
+                results.append(text[start: i - 1])
         return results[-1] if results else None
 
-    def _normalize_answer(self, answer: str) -> str:
-        """Normalize an answer string for comparison.
+    # ---------------------------------------------------------------------- #
+    # Normalisation and comparison                                             #
+    # ---------------------------------------------------------------------- #
 
-        Strips:
-        - All Unicode whitespace (spaces, tabs, newlines, form-feeds, etc.)
-        - Dollar signs (LaTeX math delimiters)
-        - ASCII control characters (0x00–0x1F, 0x7F) that are not meaningful
-          in mathematical answers
-        Then lowercases the result.
+    def _normalize_math(self, answer: str) -> str:
+        """Normalize a math answer string for robust comparison.
+
+        Handles:
+        - LaTeX fractions: \\frac{a}{b} → a/b
+        - LaTeX sqrt: \\sqrt{x} → sqrt(x)
+        - Whitespace, dollar signs, control chars
+        - Trailing punctuation
         """
-        import re as _re
-        # Remove ASCII control characters (except those already caught by \s)
-        answer = _re.sub(r"[\x00-\x1f\x7f]", "", answer)
-        # Remove all remaining whitespace and dollar signs
-        answer = _re.sub(r"\s+", "", answer).replace("$", "")
-        return answer.strip().lower()
+        s = answer.strip()
+
+        # Remove surrounding $...$ or $$...$$
+        s = re.sub(r"^\$\$(.+)\$\$$", r"\1", s, flags=re.DOTALL)
+        s = re.sub(r"^\$(.+)\$$", r"\1", s, flags=re.DOTALL)
+
+        # Convert \frac{a}{b} and \dfrac{a}{b} → (a)/(b)
+        s = s.replace(r"\dfrac", r"\frac")
+        s = s.replace(r"\tfrac", r"\frac")
+        s = self._expand_fracs(s)
+
+        # Convert \sqrt{x} → sqrt(x), \sqrt[n]{x} → x^(1/n)
+        s = re.sub(r"\\sqrt\[(\d+)\]\{([^}]+)\}", r"(\2)^(1/\1)", s)
+        s = re.sub(r"\\sqrt\{([^}]+)\}", r"sqrt(\1)", s)
+        s = re.sub(r"\\sqrt\s+(\S+)", r"sqrt(\1)", s)
+
+        # Preserve common math constants before stripping LaTeX commands
+        s = s.replace(r"\pi", "pi")
+        s = s.replace(r"\infty", "inf")
+        s = s.replace(r"\alpha", "alpha")
+        s = s.replace(r"\beta", "beta")
+        s = s.replace(r"\gamma", "gamma")
+        s = s.replace(r"\theta", "theta")
+        s = s.replace(r"\phi", "phi")
+        s = s.replace(r"\psi", "psi")
+        s = s.replace(r"\omega", "omega")
+        s = s.replace(r"\sigma", "sigma")
+        s = s.replace(r"\mu", "mu")
+        s = s.replace(r"\lambda", "lambda")
+        s = s.replace(r"\epsilon", "epsilon")
+        s = s.replace(r"\delta", "delta")
+
+        # Remove LaTeX text commands: \text{...}, \mathrm{...}, etc.
+        s = re.sub(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^}]*)\}", r"\1", s)
+
+        # Remove remaining LaTeX commands (e.g. \cdot → *, \times → *)
+        s = s.replace(r"\cdot", "*").replace(r"\times", "*")
+        s = s.replace(r"\div", "/").replace(r"\pm", "±")
+        s = re.sub(r"\\[a-zA-Z]+", "", s)
+
+        # Remove control chars, dollar signs, braces
+        s = re.sub(r"[\x00-\x1f\x7f]", "", s)
+        s = s.replace("$", "").replace("{", "").replace("}", "")
+
+        # Collapse whitespace
+        s = re.sub(r"\s+", "", s)
+
+        # Remove trailing punctuation
+        s = s.rstrip(".,;:")
+
+        return s.lower()
+
+    def _expand_fracs(self, s: str) -> str:
+        r"""Recursively expand \frac{a}{b} → (a)/(b)."""
+        pattern = re.compile(r"\\frac\{")
+        while pattern.search(s):
+            m = pattern.search(s)
+            if not m:
+                break
+            # Extract numerator
+            start = m.end()
+            num, end_num = self._extract_braced(s, start)
+            if end_num is None:
+                break
+            # Extract denominator
+            if end_num >= len(s) or s[end_num] != "{":
+                break
+            den, end_den = self._extract_braced(s, end_num + 1)
+            if end_den is None:
+                break
+            replacement = f"({num})/({den})"
+            s = s[: m.start()] + replacement + s[end_den:]
+        return s
+
+    def _extract_braced(self, s: str, start: int):
+        """Extract content of a {...} block starting at *start* (after the opening brace)."""
+        depth = 1
+        i = start
+        while i < len(s) and depth > 0:
+            if s[i] == "{":
+                depth += 1
+            elif s[i] == "}":
+                depth -= 1
+            i += 1
+        if depth == 0:
+            return s[start: i - 1], i
+        return s[start:], None
+
+    def _answers_equal(self, pred: str, gt: str) -> bool:
+        """Return True if pred and gt represent the same mathematical value."""
+        if pred == gt:
+            return True
+        if not pred or not gt:
+            return False
+
+        # Normalize spaces for comparison
+        pred_ns = pred.replace(" ", "")
+        gt_ns = gt.replace(" ", "")
+        if pred_ns == gt_ns:
+            return True
+
+        # Try numeric comparison
+        pred_num = self._to_number(pred_ns)
+        gt_num = self._to_number(gt_ns)
+        if pred_num is not None and gt_num is not None:
+            if gt_num == 0:
+                return abs(pred_num) < 1e-9
+            return abs(pred_num - gt_num) / (abs(gt_num) + 1e-12) < 1e-6
+
+        # Try fraction comparison
+        pred_frac = self._to_fraction(pred_ns)
+        gt_frac = self._to_fraction(gt_ns)
+        if pred_frac is not None and gt_frac is not None:
+            return pred_frac == gt_frac
+
+        # Try evaluating symbolic expressions with math constants
+        pred_eval = self._try_eval_symbolic(pred_ns)
+        gt_eval = self._try_eval_symbolic(gt_ns)
+        if pred_eval is not None and gt_eval is not None:
+            if gt_eval == 0:
+                return abs(pred_eval) < 1e-9
+            return abs(pred_eval - gt_eval) / (abs(gt_eval) + 1e-12) < 1e-4
+
+        return False
+
+    def _try_eval_symbolic(self, s: str) -> float | None:
+        """Try to evaluate a symbolic math expression like 'pi-2' or 'sqrt(3)/2'."""
+        import math as _math
+        _SAFE_NAMES = {
+            "pi": _math.pi, "e": _math.e, "inf": _math.inf,
+            "sqrt": _math.sqrt, "sin": _math.sin, "cos": _math.cos,
+            "tan": _math.tan, "log": _math.log, "abs": abs,
+            "floor": _math.floor, "ceil": _math.ceil,
+        }
+        try:
+            # Replace ^ with ** for exponentiation
+            expr = s.replace("^", "**")
+            result = eval(expr, {"__builtins__": {}}, _SAFE_NAMES)  # noqa: S307
+            return float(result)
+        except Exception:
+            return None
+
+    def _to_number(self, s: str) -> Optional[float]:
+        """Try to parse s as a float."""
+        try:
+            return float(s)
+        except (ValueError, TypeError):
+            pass
+        # Handle expressions like "1/2", "3/4"
+        if "/" in s and s.count("/") == 1:
+            parts = s.split("/")
+            try:
+                return float(parts[0]) / float(parts[1])
+            except (ValueError, ZeroDivisionError):
+                pass
+        return None
+
+    def _to_fraction(self, s: str) -> Optional[Fraction]:
+        """Try to parse s as an exact Fraction."""
+        try:
+            return Fraction(s)
+        except (ValueError, ZeroDivisionError):
+            pass
+        # Handle (a)/(b) form from _normalize_math
+        m = re.match(r"^\(([^)]+)\)/\(([^)]+)\)$", s)
+        if m:
+            try:
+                return Fraction(m.group(1)) / Fraction(m.group(2))
+            except (ValueError, ZeroDivisionError):
+                pass
+        return None

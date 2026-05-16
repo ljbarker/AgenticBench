@@ -203,7 +203,10 @@ class ResultDatabase:
                             task_result.tool_calls,
                             task_result.num_turns,
                             task_result.output,
-                            json.dumps(task_result.normalized_prediction),
+                            # Store strings directly; only JSON-encode non-string types
+                            task_result.normalized_prediction
+                            if isinstance(task_result.normalized_prediction, (str, type(None)))
+                            else json.dumps(task_result.normalized_prediction),
                             task_result.error,
                             json.dumps(task_result.trace),
                             json.dumps(task_result.metadata),

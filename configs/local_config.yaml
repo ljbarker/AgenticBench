@@ -1,11 +1,10 @@
 # AgenticBench — Local model experiment config
-# Uses a locally-served OpenAI-compatible endpoint (Ollama by default).
+# Uses a locally-served OpenAI-compatible endpoint (Ollama).
 #
 # Setup:
 #   1. Install Ollama: https://ollama.com/download
-#   2. ollama serve          (starts on http://localhost:11434)
-#   3. ollama pull llama3.2  (or any model you want to test)
-#   4. Run the experiment:
+#   2. ollama pull qwen2.5:3b   (or llama3.2:3b, etc.)
+#   3. Run the experiment:
 #
 #   python scripts\run_experiments.py \
 #     --config configs\local_config.yaml \
@@ -14,11 +13,11 @@
 #     --data-path .\data
 
 framework: langchain        # langchain | autogen
-model: llama3.2             # must match the model name your Ollama server has
+model: qwen2.5:3b           # must match the model name in `ollama list`
 agent_pattern: react
-temperature: 0.2
-max_iterations: 8
-timeout: 600                # local inference is slower; give it more time
+temperature: 0.1
+max_iterations: 6
+timeout: 120                # per-task timeout in seconds
 num_trials: 1
 energy_backend: rapl        # falls back to FallbackMonitor automatically
 random_seed: 42
@@ -26,10 +25,7 @@ task_limit: 5               # start small — local inference is slow
 task_shuffle: true
 
 api_key: ollama             # Ollama ignores the key; any non-empty string works
-
-api_base: http://localhost:11434/v1   # Ollama default
-# api_base: http://localhost:1234/v1  # LM Studio default
-# api_base: http://localhost:8000/v1  # vLLM default
+api_base: http://localhost:11434/v1
 
 tools:
   - wikipedia_search
