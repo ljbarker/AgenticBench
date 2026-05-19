@@ -345,7 +345,10 @@ def test_property_5_hotpotqa_round_trip(ground_truth):
 @given(
     ground_truth=st.text(
         min_size=1,
-        alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\n\r$\\"),
+        alphabet=st.characters(
+            blacklist_categories=("Cs", "Cc"),  # exclude surrogates AND control chars
+            blacklist_characters="\n\r$\\=",    # also exclude = (not a valid standalone answer)
+        ),
     )
 )
 @settings(max_examples=100)

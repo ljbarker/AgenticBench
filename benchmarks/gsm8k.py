@@ -81,25 +81,26 @@ class GSM8KBenchmark(BaseBenchmark):
         if not prediction or not prediction.strip():
             return ""
 
-        # 1. [ANSWER] tag
-        m = re.search(r"\[ANSWER\]\s*([\d,\-\.\s/]+)", prediction, re.IGNORECASE)
+        # 1. [ANSWER] tag — accept digits, commas, decimals, fractions, dollar signs
+        m = re.search(r"\[ANSWER\]\s*\$?([\d,\-\.\s/]+)", prediction, re.IGNORECASE)
         if m:
             return self._normalize_number(m.group(1))
 
-        # 2. "the answer is X"
+        # 2. "the answer is X" / "= X"
         m2 = re.search(
-            r"(?:the\s+)?(?:final\s+)?answer\s+is\s*[:\s=]\s*([\d,\-\.]+)",
+            r"(?:the\s+)?(?:final\s+)?answer\s+is\s*[:\s=]\s*\$?([\d,\-\.]+)",
             prediction, re.IGNORECASE
         )
         if m2:
             return self._normalize_number(m2.group(1))
 
         # 3. #### pattern (model may mimic training format)
-        m3 = re.search(r"####\s*([\d,\-\.]+)", prediction)
+        m3 = re.search(r"####\s*\$?([\d,\-\.]+)", prediction)
         if m3:
             return self._normalize_number(m3.group(1))
 
-        # 4. Last number in the response
+        # 4. Last number in the response (last resort — avoids picking up
+        # intermediate calculation numbers by taking the final one)
         nums = re.findall(r"-?\d+(?:,\d{3})*(?:\.\d+)?", prediction)
         if nums:
             return self._normalize_number(nums[-1])

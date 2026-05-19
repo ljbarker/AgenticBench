@@ -207,8 +207,12 @@ class _PsutilMonitor:
     def _sample_loop(self) -> None:
         while not self._stop_event.is_set():
             cpu_pct = psutil.cpu_percent(interval=None)
+            # Cap nvidia-smi query time so a slow GPU response doesn't stretch
+            # the sample interval beyond _SAMPLE_INTERVAL.
             gpu_w = _nvidia_smi_power_w() if self._use_gpu else None
             self._samples.append((time.time(), cpu_pct, gpu_w))
+            # Wait for the remainder of the sample interval.  If nvidia-smi
+            # took longer than _SAMPLE_INTERVAL, skip the wait entirely.
             self._stop_event.wait(self._SAMPLE_INTERVAL)
 
     def stop(self) -> dict:

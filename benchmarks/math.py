@@ -92,15 +92,22 @@ class MATHBenchmark(BaseBenchmark):
             if len(candidate) < 50 and not re.search(r'\b(the|is|are|was|were)\b', candidate, re.I):
                 return self._normalize_math(candidate)
 
-        # 5. Last non-empty line (last resort)
+        # 5. Last non-empty line (last resort — only if it looks like a math expression)
         lines = [l.strip() for l in prediction.splitlines() if l.strip()]
         if lines:
             last = lines[-1]
-            # Skip lines that look like prose
-            if len(last) < 100:
+            # Only use the last line if it looks like a math expression:
+            # - short enough to be an answer (< 60 chars)
+            # - doesn't look like prose (no common sentence words)
+            # - contains at least one digit or math symbol
+            _PROSE_WORDS = re.compile(r'\b(the|is|are|was|were|therefore|thus|so|hence|answer|result|equals|gives|yields|we|get|have|can|will|should|must|note|since|because|if|then|let|assume|given|find|solve|calculate|compute|show|prove|check|verify)\b', re.I)
+            _HAS_MATH = re.compile(r'[\d\+\-\*/\^\\=\(\)\[\]\{\}]')
+            if (len(last) < 60
+                    and not _PROSE_WORDS.search(last)
+                    and _HAS_MATH.search(last)):
                 return self._normalize_math(last)
-            # Try to extract a number/expression from the last line
-            num_match = re.search(r'[-+]?\d+(?:[./]\d+)?(?:\s*[+\-*/]\s*\d+)*', last)
+            # Try to extract a number/expression from the last line as a last resort
+            num_match = re.search(r'(?<![a-zA-Z])(-?\d+(?:[./]\d+)?(?:\s*[+\-*/]\s*\d+)*)', last)
             if num_match:
                 return self._normalize_math(num_match.group(0))
 
@@ -118,11 +125,6 @@ class MATHBenchmark(BaseBenchmark):
         if self._answers_equal(norm_pred, norm_gt):
             return 1.0
 
-        # Also try direct comparison against the full solution (rare fallback)
-        norm_gt_full = self._normalize_math(ground_truth)
-        if self._answers_equal(norm_pred, norm_gt_full):
-            return 1.0
-
         return 0.0
 
     # ---------------------------------------------------------------------- #
@@ -135,20 +137,23 @@ class MATHBenchmark(BaseBenchmark):
         Priority:
         1. Last ``\boxed{...}`` expression
         2. Text after the last ``=`` on the last non-empty line
-        3. The full solution string
+        3. The full solution string (stripped of control characters)
         """
         boxed = self._extract_boxed(solution)
         if boxed is not None:
             return boxed
 
-        lines = [l.strip() for l in solution.splitlines() if l.strip()]
+        # Strip control characters before splitting — form-feed (\x0c) and
+        # other non-printable chars can create spurious empty "lines".
+        clean = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", solution)
+        lines = [l.strip() for l in clean.splitlines() if l.strip()]
         if lines:
             last = lines[-1]
             if "=" in last:
                 return last.split("=")[-1].strip()
             return last
 
-        return solution
+        return solution.strip()
 
     def _extract_boxed(self, text: str) -> Optional[str]:
         r"""Return the content of the last ``\boxed{...}`` in *text*, or None."""
@@ -217,7 +222,9 @@ class MATHBenchmark(BaseBenchmark):
 
         # Remove remaining LaTeX commands (e.g. \cdot → *, \times → *)
         s = s.replace(r"\cdot", "*").replace(r"\times", "*")
-        s = s.replace(r"\div", "/").replace(r"\pm", "±")
+        s = s.replace(r"\div", "/")
+        # \pm is ambiguous — strip it so "±3" and "3" can match
+        s = s.replace(r"\pm", "").replace("±", "")
         s = re.sub(r"\\[a-zA-Z]+", "", s)
 
         # Remove control chars, dollar signs, braces

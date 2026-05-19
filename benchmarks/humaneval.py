@@ -18,14 +18,18 @@ def _exec_with_timeout(code: str, test: str, timeout: int = _EXEC_TIMEOUT_SECOND
 
     Returns (passed, error_message).
     Uses a daemon thread so it works on all platforms (no SIGALRM on Windows).
+
+    Each invocation gets its own isolated namespace so concurrent calls (e.g.
+    from multiple tasks running in the same process) cannot interfere.
     """
+    # Use a list so the inner function can write to it from a different thread.
     result: list = [False, None]
 
     def _run() -> None:
         try:
             ns: dict = {}
-            exec(code, ns)   # noqa: S102
-            exec(test, ns)   # noqa: S102
+            exec(compile(code, "<solution>", "exec"), ns)   # noqa: S102
+            exec(compile(test, "<tests>", "exec"), ns)      # noqa: S102
             result[0] = True
         except Exception as exc:
             result[1] = str(exc)
@@ -34,6 +38,10 @@ def _exec_with_timeout(code: str, test: str, timeout: int = _EXEC_TIMEOUT_SECOND
     t.start()
     t.join(timeout)
     if t.is_alive():
+        # Thread is still running (infinite loop, very slow code, etc.).
+        # We cannot kill it, but daemon=True ensures it won't block process exit.
+        # Return failure immediately — do NOT read result[] as the thread may
+        # still be writing to it.
         return False, "Execution timed out"
     return result[0], result[1]
 

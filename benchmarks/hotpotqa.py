@@ -79,10 +79,20 @@ class HotpotQABenchmark(BaseBenchmark):
         if ans_match:
             return ans_match.group(1).strip()
 
-        # 3. Last non-empty line
+        # 3. Last non-empty line — only if it looks like a short factual answer,
+        # not a prose sentence. Prose endings like "I hope this helps!" or
+        # "Let me know if you need more information." should not be used.
         lines = [l.strip() for l in prediction.splitlines() if l.strip()]
         if lines:
-            return lines[-1]
+            last = lines[-1]
+            # Accept as answer only if: short (< 80 chars) and doesn't end with
+            # a question mark or look like a full sentence with a verb.
+            _PROSE_ENDINGS = re.compile(
+                r'\b(hope|help|know|need|information|question|please|sorry|unfortunately|however|therefore|thus|hence)\b',
+                re.I
+            )
+            if len(last) < 80 and not last.endswith("?") and not _PROSE_ENDINGS.search(last):
+                return last
         return ""
 
     def _normalize_answer(self, s: str) -> str:

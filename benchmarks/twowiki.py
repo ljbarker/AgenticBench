@@ -91,10 +91,16 @@ class TwoWikiMultihopQABenchmark(BaseBenchmark):
         if ans_match:
             return ans_match.group(1).strip()
 
-        # 3. Last non-empty line
+        # 3. Last non-empty line — only if it looks like a short factual answer
         lines = [line.strip() for line in prediction.splitlines() if line.strip()]
         if lines:
-            return lines[-1]
+            last = lines[-1]
+            _PROSE_ENDINGS = re.compile(
+                r'\b(hope|help|know|need|information|question|please|sorry|unfortunately|however|therefore|thus|hence)\b',
+                re.I
+            )
+            if len(last) < 80 and not last.endswith("?") and not _PROSE_ENDINGS.search(last):
+                return last
         return ""
 
     # ------------------------------------------------------------------

@@ -92,7 +92,10 @@ class AutoGenAdapter(BaseAdapter):
             "model": config.get("model", "gpt-4"),
             "api_key": config.get("api_key"),
             "model_info": _DEFAULT_MODEL_INFO,
-            "max_tokens": config.get("max_tokens", 1024),
+            # Use a generous token limit — chain-of-thought reasoning for MATH/HotpotQA
+            # can easily exceed 1024 tokens. 4096 is a safe default; models that support
+            # more will use more if needed.
+            "max_tokens": config.get("max_tokens", 4096),
             "temperature": config.get("temperature", 0.0),
         }
         if config.get("api_base"):
@@ -245,8 +248,33 @@ class AutoGenAdapter(BaseAdapter):
         return list(self.trace)
 
     def reset(self) -> None:
-        """Clear per-task trace between tasks; preserve the agent."""
+        """Clear per-task state between tasks.
+
+        AutoGen's AssistantAgent accumulates message history internally.
+        We must rebuild the agent from scratch to prevent context from one
+        task contaminating the next (ABC checklist T.4: residual state cleared
+        between runs).
+        """
         self.trace = []
+        if self._config and self._client is not None:
+            try:
+                from autogen_agentchat.agents import AssistantAgent
+                tools = self._build_tools(self._config.get("tools", []))
+                self._agent = AssistantAgent(
+                    name="assistant",
+                    model_client=self._client,
+                    tools=tools if tools else None,
+                    system_message=(
+                        "You are a helpful assistant. Use the available tools when needed. "
+                        "When solving math problems, always end your response with:\n"
+                        "[ANSWER] <your final answer>\n"
+                        "When answering questions, always end with:\n"
+                        "[ANSWER] <your answer>\n"
+                        "Reply with TERMINATE after providing your answer."
+                    ),
+                )
+            except Exception as exc:
+                logger.warning("AutoGen agent reset failed: %s", exc)
 
     def teardown(self) -> None:
         """Release agent resources at the end of a trial."""

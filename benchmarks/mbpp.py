@@ -145,6 +145,15 @@ class MBPPBenchmark(BaseBenchmark):
         if not re.search(r"^\s*def\s+", prediction, re.MULTILINE):
             return 0.0
 
+        # Guard: the expected function must be defined (same as HumanEval).
+        # Prevents a model from defining an unrelated function that happens to
+        # satisfy the asserts by side-effect.
+        entry_point = ground_truth.get("entry_point", "")
+        if entry_point and not re.search(
+            rf"def\s+{re.escape(entry_point)}\s*\(", prediction
+        ):
+            return 0.0
+
         # Join all assert statements into a single test block
         test_code = "\n".join(test_list)
 

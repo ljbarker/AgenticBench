@@ -44,6 +44,7 @@ class CrewAIAdapter(BaseAdapter):
 
     def __init__(self) -> None:
         self._llm = None
+        self._crewai_tools: list = []   # built once at initialize_agent time
         self._config: Dict[str, Any] = {}
         self.trace: List[Dict[str, Any]] = []
 
@@ -52,7 +53,7 @@ class CrewAIAdapter(BaseAdapter):
     # ---------------------------------------------------------------------- #
 
     def initialize_agent(self, config: Dict[str, Any]) -> None:
-        """Create the LangChain LLM that CrewAI will use under the hood."""
+        """Create the LangChain LLM and resolve tools that CrewAI will use."""
         _require_crewai()
 
         try:
@@ -71,6 +72,19 @@ class CrewAIAdapter(BaseAdapter):
             base_url=config.get("api_base") or None,
         )
 
+        # Build tools once at initialization — not on every task execution.
+        # This catches tool resolution errors early and avoids repeated overhead.
+        from langchain_core.tools import StructuredTool
+        tool_specs = resolve_tools(config.get("tools", []))
+        self._crewai_tools = [
+            StructuredTool.from_function(
+                func=spec.func,
+                name=spec.name,
+                description=spec.description,
+            )
+            for spec in tool_specs.values()
+        ]
+
     # ---------------------------------------------------------------------- #
     # Task execution                                                           #
     # ---------------------------------------------------------------------- #
@@ -85,23 +99,16 @@ class CrewAIAdapter(BaseAdapter):
         _require_crewai()
 
         from crewai import Agent, Crew, Task as CrewTask
-        from langchain_core.tools import StructuredTool
 
         start_time = time.time()
         timeout = self._config.get("timeout", 120)
 
-        # Build LangChain-compatible tools (CrewAI accepts them directly).
-        tool_specs = resolve_tools(self._config.get("tools", []))
-        crewai_tools = [
-            StructuredTool.from_function(
-                func=spec.func,
-                name=spec.name,
-                description=spec.description,
-            )
-            for spec in tool_specs.values()
-        ]
+        # Use pre-built tools from initialize_agent (not rebuilt per task).
+        crewai_tools = self._crewai_tools
 
         def _kickoff() -> Any:
+            # A fresh Agent is created per task to ensure no state leakage
+            # between tasks (ABC checklist T.4).
             agent = Agent(
                 role="Research Assistant",
                 goal="Complete the assigned task accurately",
@@ -180,12 +187,17 @@ class CrewAIAdapter(BaseAdapter):
         return list(self.trace)
 
     def reset(self) -> None:
-        """Clear per-task trace between tasks; preserve the LLM."""
+        """Clear per-task trace between tasks; preserve the LLM and tools.
+
+        CrewAI creates a fresh Agent per task inside _kickoff(), so there is
+        no persistent agent state to clear here beyond the trace list.
+        """
         self.trace = []
 
     def teardown(self) -> None:
         """Release resources at the end of a trial."""
         self.trace = []
+        self._crewai_tools = []
         self._llm = None
 
 

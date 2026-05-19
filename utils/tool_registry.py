@@ -90,8 +90,16 @@ def _wikipedia_search(query: str) -> str:
             language="en",
             user_agent="AgenticBench/1.0 (research benchmark; contact: agenticbench@research.local)",
         )
-        # Try direct page lookup first (faster)
-        page = wiki.page(query)
+        # Try direct page lookup first (faster).
+        # wikipediaapi does not expose a per-call timeout, so we wrap in a
+        # thread to enforce the same _TIMEOUT used for the MediaWiki API calls.
+        import concurrent.futures as _cf
+        with _cf.ThreadPoolExecutor(max_workers=1) as _pool:
+            _future = _pool.submit(wiki.page, query)
+            try:
+                page = _future.result(timeout=_TIMEOUT)
+            except _cf.TimeoutError:
+                return f"Wikipedia search timed out for: {query}"
         if page.exists():
             return _format_wiki_page(page)
 
@@ -129,13 +137,20 @@ def _wikipedia_search(query: str) -> str:
 def _wikipedia_lookup(term: str) -> str:
     """Look up a specific Wikipedia article by title."""
     term = term.strip()
+    _TIMEOUT = 8
     try:
         import wikipediaapi
+        import concurrent.futures as _cf
         wiki = wikipediaapi.Wikipedia(
             language="en",
             user_agent="AgenticBench/1.0 (research benchmark; contact: agenticbench@research.local)",
         )
-        page = wiki.page(term)
+        with _cf.ThreadPoolExecutor(max_workers=1) as _pool:
+            _future = _pool.submit(wiki.page, term)
+            try:
+                page = _future.result(timeout=_TIMEOUT)
+            except _cf.TimeoutError:
+                return f"Wikipedia lookup timed out for: {term}"
         if page.exists():
             return _format_wiki_page(page)
         return f"No Wikipedia article found for: {term}"
