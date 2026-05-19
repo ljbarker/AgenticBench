@@ -38,7 +38,7 @@ def main():
 
     print(f"\n  Task results ({len(tasks)} tasks):")
     for t in tasks:
-        status = "✓" if t["success"] else "✗"
+        status = "OK" if t["success"] else "XX"
         output_preview = (t["output"] or "")[:80].replace("\n", " ")
         error = t["error"] or ""
         latency = t["latency"] or 0

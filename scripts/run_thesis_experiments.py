@@ -90,8 +90,20 @@ def run_experiment(config: str, framework: str, benchmark: str, dry_run: bool = 
         print(f"  [DRY RUN] Would run: {' '.join(cmd)}")
         return {"accuracy": None, "energy_j": None, "elapsed_s": 0, "error": None}
 
+    # Per-experiment timeout: 20 tasks × 3 trials × 120s/task + 60s overhead
+    # Generous upper bound to handle slow API responses without hanging forever.
+    EXPERIMENT_TIMEOUT = 20 * 3 * 120 + 60  # 7260 seconds (~2 hours)
+
     t0 = time.time()
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=EXPERIMENT_TIMEOUT
+        )
+    except subprocess.TimeoutExpired:
+        elapsed = time.time() - t0
+        print(f"  TIMEOUT: experiment exceeded {EXPERIMENT_TIMEOUT}s")
+        return {"accuracy": None, "energy_j": None, "elapsed_s": elapsed,
+                "error": f"Experiment timed out after {EXPERIMENT_TIMEOUT}s"}
     elapsed = time.time() - t0
 
     accuracy = None

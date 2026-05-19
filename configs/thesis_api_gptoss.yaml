@@ -1,5 +1,5 @@
-# Thesis experiment config — API model: gpt-oss (large capable model)
-# Used for: baseline agentic system, primary API comparison
+# Thesis experiment config — API model: gpt-oss
+# 20 tasks, 3 trials for statistical significance
 framework: langchain
 model: gpt-oss
 agent_pattern: react
@@ -7,7 +7,7 @@ temperature: 0.0
 max_iterations: 8
 timeout: 120
 num_trials: 3
-energy_backend: rapl
+energy_backend: psutil
 random_seed: 42
 task_limit: 20
 task_shuffle: true

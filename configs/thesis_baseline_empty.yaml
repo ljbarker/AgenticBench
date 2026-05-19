@@ -1,5 +1,5 @@
 # Thesis experiment config — Trivial empty baseline
-# Per Zhu et al. (2025): validates benchmark floor performance
+# Validates benchmark floor (score should be ~0 on all benchmarks)
 framework: baseline_empty
 model: trivial_empty
 agent_pattern: baseline
@@ -7,7 +7,7 @@ temperature: 0.0
 max_iterations: 1
 timeout: 10
 num_trials: 1
-energy_backend: rapl
+energy_backend: psutil
 random_seed: 42
 task_limit: 20
 task_shuffle: true

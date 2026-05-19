@@ -11,7 +11,6 @@ CrewAI 1.x uses its own native LLM wrapper (crewai.LLM) and tool base class
 """
 from __future__ import annotations
 
-import concurrent.futures
 import logging
 import time
 from typing import Any, Dict, List, Optional, Type
@@ -196,15 +195,23 @@ class CrewAIAdapter(BaseAdapter):
             return crew.kickoff()
 
         try:
-            executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            future = executor.submit(_kickoff)
-            executor.shutdown(wait=False)
+            import threading
+            result_holder: list = []
+            error_holder: list = []
 
-            try:
-                result = future.result(timeout=timeout)
-            except concurrent.futures.TimeoutError:
+            def _run_kickoff():
+                try:
+                    result_holder.append(_kickoff())
+                except Exception as exc:
+                    error_holder.append(exc)
+
+            # Use a daemon thread so it doesn't block process exit if it hangs.
+            t = threading.Thread(target=_run_kickoff, daemon=True)
+            t.start()
+            t.join(timeout=timeout)
+
+            if t.is_alive():
                 logger.warning("Task %s timed out after %ss", task.id, timeout)
-                future.cancel()
                 return TaskResult(
                     task_id=task.id,
                     output="",
@@ -215,6 +222,11 @@ class CrewAIAdapter(BaseAdapter):
                     latency=time.time() - start_time,
                     error=f"Task timed out after {timeout}s",
                 )
+
+            if error_holder:
+                raise error_holder[0]
+
+            result = result_holder[0] if result_holder else None
 
             output = _extract_output(result)
 

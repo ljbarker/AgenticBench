@@ -1,12 +1,13 @@
-# Thesis experiment config — Local model: llama3.2:3b (small local model)
+# Thesis experiment config — Local model: llama3.2:3b via Ollama
+# 20 tasks, 1 trial (local inference is slow; single trial keeps runtime tractable)
 framework: langchain
 model: llama3.2:3b
 agent_pattern: react
 temperature: 0.0
 max_iterations: 6
 timeout: 120
-num_trials: 3
-energy_backend: rapl
+num_trials: 1
+energy_backend: psutil
 random_seed: 42
 task_limit: 20
 task_shuffle: true

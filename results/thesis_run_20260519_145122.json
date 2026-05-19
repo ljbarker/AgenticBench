@@ -1,0 +1,90 @@
+[
+  {
+    "phase": 1,
+    "model": "trivial_empty",
+    "framework": "baseline_empty",
+    "benchmark": "gsm8k",
+    "notes": "floor",
+    "accuracy": null,
+    "energy_j": null,
+    "elapsed_s": 0,
+    "error": null
+  },
+  {
+    "phase": 1,
+    "model": "trivial_empty",
+    "framework": "baseline_empty",
+    "benchmark": "math",
+    "notes": "floor",
+    "accuracy": null,
+    "energy_j": null,
+    "elapsed_s": 0,
+    "error": null
+  },
+  {
+    "phase": 1,
+    "model": "trivial_empty",
+    "framework": "baseline_empty",
+    "benchmark": "hotpotqa",
+    "notes": "floor",
+    "accuracy": null,
+    "energy_j": null,
+    "elapsed_s": 0,
+    "error": null
+  },
+  {
+    "phase": 1,
+    "model": "trivial_empty",
+    "framework": "baseline_empty",
+    "benchmark": "humaneval",
+    "notes": "floor",
+    "accuracy": null,
+    "energy_j": null,
+    "elapsed_s": 0,
+    "error": null
+  },
+  {
+    "phase": 1,
+    "model": "trivial_random",
+    "framework": "baseline_random",
+    "benchmark": "gsm8k",
+    "notes": "chance",
+    "accuracy": null,
+    "energy_j": null,
+    "elapsed_s": 0,
+    "error": null
+  },
+  {
+    "phase": 1,
+    "model": "trivial_random",
+    "framework": "baseline_random",
+    "benchmark": "math",
+    "notes": "chance",
+    "accuracy": null,
+    "energy_j": null,
+    "elapsed_s": 0,
+    "error": null
+  },
+  {
+    "phase": 1,
+    "model": "trivial_random",
+    "framework": "baseline_random",
+    "benchmark": "hotpotqa",
+    "notes": "chance",
+    "accuracy": null,
+    "energy_j": null,
+    "elapsed_s": 0,
+    "error": null
+  },
+  {
+    "phase": 1,
+    "model": "trivial_random",
+    "framework": "baseline_random",
+    "benchmark": "humaneval",
+    "notes": "chance",
+    "accuracy": null,
+    "energy_j": null,
+    "elapsed_s": 0,
+    "error": null
+  }
+]

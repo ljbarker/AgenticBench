@@ -148,27 +148,32 @@ class LangChainAdapter(BaseAdapter):
     def _execute_graph(self, task: BenchmarkTask) -> TaskResult:
         """Execute using the LangChain 1.x LangGraph-based agent."""
         import concurrent.futures
+        import threading
         start_time = time.time()
         timeout = self._config.get("timeout", 120)
 
+        result_holder: list = []
+        error_holder: list = []
+
         def _invoke():
-            return self.agent.invoke(
-                {"messages": [{"role": "user", "content": task.prompt}]},
-                config={"recursion_limit": self._config.get("max_iterations", 10) * 4 + 10},
-            )
+            try:
+                r = self.agent.invoke(
+                    {"messages": [{"role": "user", "content": task.prompt}]},
+                    config={"recursion_limit": self._config.get("max_iterations", 10) * 4 + 10},
+                )
+                result_holder.append(r)
+            except Exception as exc:
+                error_holder.append(exc)
 
         try:
-            # Use a daemon-thread executor so it doesn't block process exit.
-            # shutdown(wait=False) returns immediately even if the thread is stuck.
-            executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            future = executor.submit(_invoke)
-            executor.shutdown(wait=False)  # don't block on thread completion
+            # Use a daemon thread so it doesn't block process exit if it hangs.
+            t = threading.Thread(target=_invoke, daemon=True)
+            t.start()
+            t.join(timeout=timeout)
 
-            try:
-                result = future.result(timeout=timeout)
-            except concurrent.futures.TimeoutError:
+            if t.is_alive():
+                # Thread is still running after timeout — it's stuck
                 logger.warning("Task %s timed out after %ss", task.id, timeout)
-                future.cancel()
                 return TaskResult(
                     task_id=task.id,
                     output="",
@@ -179,6 +184,11 @@ class LangChainAdapter(BaseAdapter):
                     latency=time.time() - start_time,
                     error=f"Task timed out after {timeout}s",
                 )
+
+            if error_holder:
+                raise error_holder[0]
+
+            result = result_holder[0] if result_holder else {}
 
             messages = result.get("messages", [])
 
