@@ -14,6 +14,8 @@ autogen-ext[openai]>=0.4.0
 # LangChain 1.x (LangGraph-based)
 langchain>=1.0.0
 langchain-openai>=1.0.0
+# CrewAI multi-agent orchestration
+crewai>=0.80.0
 
 # LLM backends
 openai>=2.0.0

@@ -57,6 +57,18 @@ def main() -> None:
         print(f"  Estimated energy: {estimated}")
         if estimated:
             print("  WARNING: Energy values are estimated (no hardware-backed measurement)")
+        # System info
+        si = experiment.get("system_info")
+        if si:
+            print(f"  --- System ---")
+            print(f"  OS:          {si.get('os_name', '')} {si.get('os_version', '')}")
+            print(f"  CPU:         {si.get('cpu_model', '')} ({si.get('cpu_physical_cores', 0)}P / {si.get('cpu_logical_cores', 0)}L cores)")
+            print(f"  RAM:         {si.get('ram_gb', 0):.1f} GB")
+            print(f"  GPU:         {si.get('gpu_model', 'N/A')} ({si.get('gpu_vram_gb', 0):.1f} GB VRAM)")
+            print(f"  Python:      {si.get('python_version', '')}")
+            if si.get('ollama_version'):
+                print(f"  Ollama:      {si.get('ollama_version', '')}")
+            print(f"  Energy backend: {si.get('energy_backend_used', '')} (estimated={si.get('energy_is_estimated', True)})")
         print(f"  Trials: {len(detail['trials'])}")
         print(f"  Task rows: {len(detail['tasks'])}")
         return

@@ -5,6 +5,32 @@ from typing import Any, Dict, List, Optional
 
 
 @dataclass
+class SystemInfo:
+    """Hardware and software environment captured at experiment run time.
+
+    Stored alongside every experiment so that results from different machines
+    (Windows/RTX 2060, macOS/M1, Linux/RAPL) can be correctly interpreted and
+    compared in the thesis analysis.
+    """
+
+    os_name: str = ""           # "Darwin", "Windows", "Linux"
+    os_version: str = ""        # e.g. "macOS 14.5", "Windows 11", "Ubuntu 22.04"
+    cpu_model: str = ""         # e.g. "Apple M1", "Intel Core i7-12700K"
+    cpu_physical_cores: int = 0
+    cpu_logical_cores: int = 0
+    ram_gb: float = 0.0
+    gpu_model: str = ""         # e.g. "NVIDIA RTX 2060", "Apple M1 (integrated)", "N/A"
+    gpu_vram_gb: float = 0.0    # 0.0 if unknown or integrated
+    python_version: str = ""    # e.g. "3.12.10"
+    ollama_version: str = ""    # e.g. "0.13.1", or "" if not running
+    energy_backend_used: str = ""  # actual backend that ran (rapl/psutil/nvidia-smi/fallback)
+    energy_is_estimated: bool = True  # mirrors EnergyMetrics.is_estimated for quick filtering
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class EnergyMetrics:
     """Energy measurement data."""
 
@@ -99,6 +125,7 @@ class BenchmarkResult:
     metrics: BenchmarkMetrics
     trial_results: List[TrialResult] = field(default_factory=list)
     benchmark_metadata: Dict[str, Any] = field(default_factory=dict)
+    system_info: Optional["SystemInfo"] = None  # hardware/software context
 
 
 @dataclass

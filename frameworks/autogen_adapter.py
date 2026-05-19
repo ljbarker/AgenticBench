@@ -92,6 +92,8 @@ class AutoGenAdapter(BaseAdapter):
             "model": config.get("model", "gpt-4"),
             "api_key": config.get("api_key"),
             "model_info": _DEFAULT_MODEL_INFO,
+            "max_tokens": config.get("max_tokens", 1024),
+            "temperature": config.get("temperature", 0.0),
         }
         if config.get("api_base"):
             client_kwargs["base_url"] = config["api_base"]
@@ -149,7 +151,11 @@ class AutoGenAdapter(BaseAdapter):
             )
             team = RoundRobinGroupChat([self._agent], termination_condition=termination)
 
-            result = await team.run(task=task.prompt)
+            task_timeout = self._config.get("timeout", 120)
+            result = await asyncio.wait_for(
+                team.run(task=task.prompt),
+                timeout=task_timeout,
+            )
             messages = result.messages
 
             # Build trace from message list
@@ -181,10 +187,19 @@ class AutoGenAdapter(BaseAdapter):
             # then fall back to the last assistant message (strip TERMINATE).
             output = ""
             import re as _re
+
+            def _content_as_str(msg) -> str:
+                """Return message content as a plain string, handling list payloads."""
+                raw = getattr(msg, "content", "") or ""
+                if isinstance(raw, list):
+                    # ToolCallRequest / ToolCallExecution events carry a list of objects
+                    return ""
+                return str(raw)
+
             # First pass: look for explicit [ANSWER] tag in any assistant message
             for msg in messages:
                 if getattr(msg, "source", "") == "assistant":
-                    raw = getattr(msg, "content", "") or ""
+                    raw = _content_as_str(msg)
                     m = _re.search(r"\[ANSWER\]\s*(.+?)(?:\n|TERMINATE|$)", raw, _re.IGNORECASE)
                     if m:
                         output = raw.replace("TERMINATE", "").strip()
@@ -193,7 +208,7 @@ class AutoGenAdapter(BaseAdapter):
             if not output:
                 for msg in reversed(messages):
                     if getattr(msg, "source", "") == "assistant":
-                        raw = getattr(msg, "content", "") or ""
+                        raw = _content_as_str(msg)
                         output = raw.replace("TERMINATE", "").strip()
                         if output:
                             break

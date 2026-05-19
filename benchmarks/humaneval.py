@@ -76,10 +76,15 @@ class HumanEvalBenchmark(BaseBenchmark):
         func_prompt = item.get("prompt", "")
         return (
             "Complete the following Python function. "
-            "Return ONLY the implementation (no explanation needed).\n\n"
+            "Return ONLY the complete function implementation.\n\n"
             f"```python\n{func_prompt}```\n\n"
-            "Provide your complete implementation in a Python code block:\n"
-            "```python\n<your implementation here>\n```"
+            "Provide your complete implementation after the [CODE] tag:\n\n"
+            "[CODE]\n"
+            "```python\n"
+            "# your implementation here\n"
+            "```\n\n"
+            "Important: your code block must contain the complete function definition "
+            "(starting with `def`). Do not include test cases or example usage."
         )
 
     def normalize_prediction(self, prediction: str) -> str:
@@ -125,14 +130,28 @@ class HumanEvalBenchmark(BaseBenchmark):
         if not test_code:
             return 0.0
 
-        # Build the full code to execute:
-        # function_prompt (signature + docstring) + prediction (body) + tests
-        # If prediction already contains the full function definition, use it directly.
-        if re.search(r"^\s*def\s+", prediction, re.MULTILINE):
-            full_code = prediction
-        else:
-            # Prediction is just the body — prepend the prompt
+        # Guard: empty or whitespace-only prediction is always 0.0
+        if not prediction or not prediction.strip():
+            return 0.0
+
+        # Guard: prediction must contain a function definition to be valid.
+        # A response with no `def` keyword cannot implement the required function.
+        if not re.search(r"^\s*def\s+", prediction, re.MULTILINE):
+            # Try prepending the prompt signature — but only if prediction has
+            # actual code content (not just whitespace/comments)
+            code_content = re.sub(r"#[^\n]*", "", prediction).strip()
+            if not code_content:
+                return 0.0
             full_code = func_prompt + "\n" + prediction
+        else:
+            full_code = prediction
+
+        # Guard: the function being tested must actually be defined in the code.
+        # This catches cases where the model returns unrelated code.
+        if entry_point and not re.search(
+            rf"def\s+{re.escape(entry_point)}\s*\(", full_code
+        ):
+            return 0.0
 
         passed, error = _exec_with_timeout(full_code, test_code, timeout=_EXEC_TIMEOUT_SECONDS)
         return 1.0 if passed else 0.0

@@ -1,0 +1,22 @@
+# macOS experiment config — qwen3 + LangChain (API)
+framework: langchain
+model: qwen3
+agent_pattern: react
+temperature: 0.0
+max_iterations: 8
+timeout: 300
+num_trials: 1
+energy_backend: psutil
+random_seed: 42
+task_limit: 5
+task_shuffle: true
+
+api_key: YOUR_API_KEY_HERE
+api_base: https://ellm.nrp-nautilus.io/v1
+
+tools:
+  - wikipedia_search
+  - wikipedia_lookup
+  - python_calculator
+
+benchmark_options: {}

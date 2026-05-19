@@ -1,0 +1,22 @@
+# macOS experiment config — llama3.2:3b + LangChain (local Ollama)
+framework: langchain
+model: llama3.2:3b
+agent_pattern: react
+temperature: 0.0
+max_iterations: 6
+timeout: 120
+num_trials: 1
+energy_backend: psutil
+random_seed: 42
+task_limit: 5
+task_shuffle: true
+
+api_key: ollama
+api_base: http://localhost:11434/v1
+
+tools:
+  - wikipedia_search
+  - wikipedia_lookup
+  - python_calculator
+
+benchmark_options: {}

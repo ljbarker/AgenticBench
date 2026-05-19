@@ -52,7 +52,8 @@ class ResultDatabase:
                     model_name TEXT NOT NULL,
                     benchmark TEXT NOT NULL,
                     config TEXT NOT NULL,
-                    benchmark_metadata TEXT
+                    benchmark_metadata TEXT,
+                    system_info TEXT
                 )
                 """
             )
@@ -130,15 +131,35 @@ class ResultDatabase:
                 """
             )
             connection.commit()
+            # Migrate existing databases that predate the system_info column.
+            self._migrate_add_system_info(connection)
+
+    def _migrate_add_system_info(self, connection: sqlite3.Connection) -> None:
+        """Add system_info column to experiments table if it doesn't exist yet.
+
+        Safe to call on both new and existing databases — ALTER TABLE is a
+        no-op if the column already exists (caught and ignored).
+        """
+        try:
+            connection.execute("ALTER TABLE experiments ADD COLUMN system_info TEXT")
+            connection.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists — nothing to do
 
     def save_result(self, result: BenchmarkResult) -> None:
+        system_info_json = (
+            json.dumps(result.system_info.to_dict())
+            if result.system_info is not None
+            else None
+        )
         with self._connect() as connection:
             cursor = connection.cursor()
             cursor.execute(
                 """
                 INSERT OR REPLACE INTO experiments
-                (experiment_id, timestamp, framework, agent_pattern, model_name, benchmark, config, benchmark_metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (experiment_id, timestamp, framework, agent_pattern, model_name, benchmark,
+                 config, benchmark_metadata, system_info)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     result.experiment_id,
@@ -149,6 +170,7 @@ class ResultDatabase:
                     result.benchmark_name,
                     json.dumps(result.config),
                     json.dumps(result.benchmark_metadata),
+                    system_info_json,
                 ),
             )
             cursor.execute("DELETE FROM trial_results WHERE experiment_id = ?", (result.experiment_id,))
@@ -285,8 +307,13 @@ class ResultDatabase:
         if experiment is None or metrics is None:
             raise ValueError(f"Experiment '{experiment_id}' not found")
 
+        exp_dict = dict(experiment)
+        # Parse system_info JSON if present
+        raw_si = exp_dict.get("system_info")
+        exp_dict["system_info"] = json.loads(raw_si) if raw_si else None
+
         return {
-            "experiment": dict(experiment),
+            "experiment": exp_dict,
             "metrics": dict(metrics),
             "trials": [dict(row) for row in trials],
             "tasks": [dict(row) for row in tasks],

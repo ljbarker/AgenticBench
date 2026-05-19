@@ -6,12 +6,16 @@ from .gsm8k import GSM8KBenchmark
 from .hotpotqa import HotpotQABenchmark
 from .humaneval import HumanEvalBenchmark
 from .math import MATHBenchmark
+from .mbpp import MBPPBenchmark
+from .twowiki import TwoWikiMultihopQABenchmark
 
 BENCHMARK_REGISTRY: Dict[str, Type[BaseBenchmark]] = {
     "gsm8k": GSM8KBenchmark,
     "hotpotqa": HotpotQABenchmark,
     "math": MATHBenchmark,
     "humaneval": HumanEvalBenchmark,
+    "mbpp": MBPPBenchmark,
+    "2wikimultihop": TwoWikiMultihopQABenchmark,
 }
 
 
@@ -32,6 +36,8 @@ __all__ = [
     "HotpotQABenchmark",
     "MATHBenchmark",
     "HumanEvalBenchmark",
+    "MBPPBenchmark",
+    "TwoWikiMultihopQABenchmark",
     "BENCHMARK_REGISTRY",
     "get_benchmark_class",
 ]

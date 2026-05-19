@@ -48,6 +48,11 @@ class BenchmarkRunner:
             trial_results.append(self._run_single_trial(benchmark, agent_adapter, selected_tasks, trial_index))
 
         aggregate_metrics = self.metrics_collector.aggregate_trial_metrics(trial_results)
+
+        # Collect system info once after all trials complete (energy backend
+        # state is now known from the profiler).
+        system_info = self._collect_system_info(aggregate_metrics.estimated_energy)
+
         return BenchmarkResult(
             experiment_id=experiment_id,
             timestamp=datetime.now(),
@@ -59,7 +64,21 @@ class BenchmarkRunner:
             metrics=aggregate_metrics,
             trial_results=trial_results,
             benchmark_metadata=benchmark.metadata(),
+            system_info=system_info,
         )
+
+    def _collect_system_info(self, energy_is_estimated: bool):
+        """Collect system info, failing gracefully if unavailable."""
+        try:
+            from utils.system_info import collect_system_info
+            backend = self.energy_profiler.backend
+            return collect_system_info(
+                energy_backend_used=backend,
+                energy_is_estimated=energy_is_estimated,
+            )
+        except Exception as exc:
+            logger.warning("System info collection failed: %s", exc)
+            return None
 
     def _run_single_trial(self, benchmark, agent_adapter, tasks, trial_index: int) -> TrialResult:
         started_at = datetime.now()
