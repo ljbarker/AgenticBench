@@ -53,6 +53,7 @@ class LangChainAdapter(BaseAdapter):
             temperature=config.get("temperature", 0.7),
             api_key=config.get("api_key"),
             base_url=config.get("api_base") or None,
+            max_tokens=config.get("max_tokens", 4096),
         )
 
         tool_specs = resolve_tools(config.get("tools", []))

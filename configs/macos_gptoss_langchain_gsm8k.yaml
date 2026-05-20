@@ -3,7 +3,7 @@ framework: langchain
 model: gpt-oss
 agent_pattern: react
 temperature: 0.0
-max_iterations: 8
+max_iterations: 12
 timeout: 120
 num_trials: 1
 energy_backend: psutil

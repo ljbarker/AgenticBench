@@ -3,7 +3,7 @@ framework: crewai
 model: gpt-oss
 agent_pattern: crewai_single
 temperature: 0.0
-max_iterations: 8
+max_iterations: 12
 timeout: 180
 num_trials: 3
 energy_backend: psutil

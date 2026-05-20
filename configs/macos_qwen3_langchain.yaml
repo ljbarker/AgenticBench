@@ -1,9 +1,12 @@
 # macOS experiment config — qwen3 + LangChain (API)
+# max_tokens: 8192 — qwen3 uses extended chain-of-thought; needs more tokens than gpt-oss
+# timeout: 300 — generous wall-clock limit per task
 framework: langchain
 model: qwen3
 agent_pattern: react
 temperature: 0.0
-max_iterations: 8
+max_iterations: 12
+max_tokens: 8192
 timeout: 300
 num_trials: 3
 energy_backend: psutil

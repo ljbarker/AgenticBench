@@ -3,7 +3,7 @@ framework: autogen
 model: gpt-oss
 agent_pattern: autogen_react
 temperature: 0.0
-max_iterations: 8
+max_iterations: 12
 timeout: 120
 num_trials: 3
 energy_backend: psutil

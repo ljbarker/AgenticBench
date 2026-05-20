@@ -17,11 +17,17 @@ from core.models import BenchmarkTask, TaskResult
 
 logger = logging.getLogger(__name__)
 
-# Suppress AutoGen's "Resolved model mismatch" warning for non-standard model names.
+# Suppress AutoGen's "Resolved model mismatch" warning — fires once per task
+# for every non-standard model name (qwen3, gpt-oss, llama3.2:3b, etc.).
+# The warning is cosmetic: AutoGen falls back to the default model info we
+# already supply via _DEFAULT_MODEL_INFO, so behaviour is unaffected.
+warnings.filterwarnings("ignore", message="Resolved model mismatch", category=UserWarning)
+warnings.filterwarnings("ignore", message=".*Resolved model mismatch.*", category=UserWarning)
+# Also suppress via module path in case the filter above doesn't catch it
 warnings.filterwarnings(
     "ignore",
-    message="Resolved model mismatch",
     category=UserWarning,
+    module=r"autogen_agentchat\.agents\._assistant_agent",
 )
 
 # Default model capabilities for non-standard model names.
@@ -51,6 +57,30 @@ def _run_async(coro):
             return future.result()
     else:
         return asyncio.run(coro)
+
+
+def _close_client_sync(client) -> None:
+    """Close an AutoGen OpenAIChatCompletionClient synchronously.
+
+    The client holds an httpx AsyncClient internally. If we just set the
+    reference to None, Python's GC calls __del__ which tries to schedule
+    async cleanup on an already-closed event loop, producing:
+        RuntimeError: Event loop is closed
+
+    Fix: run aclose() in a fresh event loop before dropping the reference.
+    """
+    if client is None:
+        return
+    try:
+        close_coro = getattr(client, "aclose", None) or getattr(client, "close", None)
+        if close_coro is not None and asyncio.iscoroutinefunction(close_coro):
+            loop = asyncio.new_event_loop()
+            try:
+                loop.run_until_complete(close_coro())
+            finally:
+                loop.close()
+    except Exception as exc:
+        logger.debug("AutoGen client close error (harmless): %s", exc)
 
 
 class AutoGenAdapter(BaseAdapter):
@@ -92,9 +122,6 @@ class AutoGenAdapter(BaseAdapter):
             "model": config.get("model", "gpt-4"),
             "api_key": config.get("api_key"),
             "model_info": _DEFAULT_MODEL_INFO,
-            # Use a generous token limit — chain-of-thought reasoning for MATH/HotpotQA
-            # can easily exceed 1024 tokens. 4096 is a safe default; models that support
-            # more will use more if needed.
             "max_tokens": config.get("max_tokens", 4096),
             "temperature": config.get("temperature", 0.0),
         }
@@ -146,6 +173,8 @@ class AutoGenAdapter(BaseAdapter):
         from autogen_agentchat.teams import RoundRobinGroupChat
 
         start_time = time.time()
+        task_timeout = self._config.get("timeout", 120)
+
         try:
             max_turns = self._config.get("max_iterations", 10) * 2 + 2
             termination = (
@@ -154,7 +183,6 @@ class AutoGenAdapter(BaseAdapter):
             )
             team = RoundRobinGroupChat([self._agent], termination_condition=termination)
 
-            task_timeout = self._config.get("timeout", 120)
             result = await asyncio.wait_for(
                 team.run(task=task.prompt),
                 timeout=task_timeout,
@@ -165,9 +193,6 @@ class AutoGenAdapter(BaseAdapter):
             self.trace = []
             tool_calls_count = 0
             for msg in messages:
-                source = getattr(msg, "source", "")
-                content = getattr(msg, "content", "")
-                # ToolCallRequestEvent / ToolCallExecutionEvent in 0.4.x
                 msg_type = type(msg).__name__
                 if "ToolCallRequest" in msg_type:
                     calls = getattr(msg, "content", [])
@@ -186,20 +211,15 @@ class AutoGenAdapter(BaseAdapter):
                                 entry["observation"] = getattr(res, "content", str(res))
                                 break
 
-            # Final answer: search all assistant messages for [ANSWER] tag first,
-            # then fall back to the last assistant message (strip TERMINATE).
-            output = ""
             import re as _re
 
             def _content_as_str(msg) -> str:
-                """Return message content as a plain string, handling list payloads."""
                 raw = getattr(msg, "content", "") or ""
                 if isinstance(raw, list):
-                    # ToolCallRequest / ToolCallExecution events carry a list of objects
                     return ""
                 return str(raw)
 
-            # First pass: look for explicit [ANSWER] tag in any assistant message
+            output = ""
             for msg in messages:
                 if getattr(msg, "source", "") == "assistant":
                     raw = _content_as_str(msg)
@@ -207,7 +227,6 @@ class AutoGenAdapter(BaseAdapter):
                     if m:
                         output = raw.replace("TERMINATE", "").strip()
                         break
-            # Second pass: use last assistant message if no [ANSWER] found
             if not output:
                 for msg in reversed(messages):
                     if getattr(msg, "source", "") == "assistant":
@@ -227,6 +246,35 @@ class AutoGenAdapter(BaseAdapter):
                 tokens=self._estimate_tokens(messages),
                 tool_calls=tool_calls_count,
             )
+
+        except (asyncio.TimeoutError, TimeoutError):
+            # Task exceeded the per-task timeout — expected for hard problems.
+            # Log as WARNING (not ERROR) since this is handled gracefully.
+            logger.warning("Task %s timed out after %ss", task.id, task_timeout)
+            return TaskResult(
+                task_id=task.id,
+                output="",
+                success=False,
+                score=0.0,
+                num_turns=0,
+                trace=[],
+                latency=time.time() - start_time,
+                error=f"Task timed out after {task_timeout}s",
+            )
+
+        except asyncio.CancelledError:
+            logger.warning("Task %s was cancelled", task.id)
+            return TaskResult(
+                task_id=task.id,
+                output="",
+                success=False,
+                score=0.0,
+                num_turns=0,
+                trace=[],
+                latency=time.time() - start_time,
+                error="Task cancelled",
+            )
+
         except Exception as exc:
             logger.exception("AutoGen execution failed for task %s", task.id)
             return TaskResult(
@@ -251,9 +299,7 @@ class AutoGenAdapter(BaseAdapter):
         """Clear per-task state between tasks.
 
         AutoGen's AssistantAgent accumulates message history internally.
-        We must rebuild the agent from scratch to prevent context from one
-        task contaminating the next (ABC checklist T.4: residual state cleared
-        between runs).
+        Rebuild the agent from scratch to prevent context bleed between tasks.
         """
         self.trace = []
         if self._config and self._client is not None:
@@ -277,9 +323,16 @@ class AutoGenAdapter(BaseAdapter):
                 logger.warning("AutoGen agent reset failed: %s", exc)
 
     def teardown(self) -> None:
-        """Release agent resources at the end of a trial."""
+        """Release agent resources at the end of a trial.
+
+        Explicitly closes the httpx async client before dropping the reference.
+        Without this, the GC calls __del__ which tries to schedule async
+        cleanup on an already-closed event loop, producing:
+            RuntimeError: Event loop is closed
+        """
         self.trace = []
         self._agent = None
+        _close_client_sync(self._client)
         self._client = None
 
     # ---------------------------------------------------------------------- #

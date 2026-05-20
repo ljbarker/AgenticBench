@@ -136,6 +136,7 @@ class BenchmarkConfig:
     model: str
     temperature: float = 0.7
     max_iterations: int = 10
+    max_tokens: int = 4096
     timeout: int = 300
     num_trials: int = 3
     energy_backend: str = "rapl"
