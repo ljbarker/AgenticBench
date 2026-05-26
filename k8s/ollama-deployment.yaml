@@ -1,5 +1,10 @@
 # Ollama GPU Deployment — serves local models inside the Nautilus cluster.
-# The AgenticBench experiment jobs connect to this via the ollama-service ClusterIP.
+# The AgenticBench service-mode experiment jobs connect to this via the
+# ollama-service ClusterIP.
+#
+# Thesis energy note: service mode is useful for throughput/correctness checks,
+# but per-cell benchmark jobs do not measure this Deployment's GPU energy.
+# Use k8s/submit_jobs.py --local-mode gpu-job for local-model energy evidence.
 #
 # GPU selection: requests 1 standard GPU (not A100/H100 which have quota=0).
 # The Ollama container pulls models on first request and caches them on the PVC.
@@ -47,7 +52,8 @@ spec:
             kill $OLLAMA_PID
         env:
         - name: OLLAMA_MODELS
-          value: /models        volumeMounts:
+          value: /models
+        volumeMounts:
         - name: model-cache
           mountPath: /models
         - name: results-pvc

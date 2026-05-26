@@ -1,108 +1,149 @@
 #!/usr/bin/env python3
 """Submit AgenticBench experiment cells as Kubernetes Jobs on NRP Nautilus.
 
-Architecture
-------------
-- An Ollama Deployment runs on a GPU node, serving local models.
-- Experiment Jobs run on CPU nodes, connecting to Ollama via ClusterIP Service.
-- All jobs write to a shared PVC (agenticbench-results).
+Two local-model execution modes are supported:
 
-Nautilus resource policy: limit/request ratio must be <= 1.2 for CPU and memory.
+* gpu-job (default): each local-model cell runs as a finite GPU Job, starts
+  Ollama inside the same container, and writes to experiments_nautilus_gpu.db.
+  This is the preferred mode for thesis energy measurements because RAPL and
+  nvidia-smi run in the same process namespace as the benchmark.
+* service: experiment jobs run on CPU nodes and call the shared ollama-service
+  Deployment. This is useful for throughput/correctness, but per-cell energy
+  excludes the GPU server and should not be used as local-model energy evidence.
 
-Usage
------
-    # Dry run
-    python k8s/submit_jobs.py --dry-run
-
-    # Submit all local model cells (3b models, all frameworks, all benchmarks)
-    python k8s/submit_jobs.py --model-set local3b
-
-    # Submit larger local models (7b/8b, langchain only)
-    python k8s/submit_jobs.py --model-set local7b
-
-    # Submit API model cells (gpt-oss, qwen3)
-    python k8s/submit_jobs.py --model-set api
-
-    # Submit everything
-    python k8s/submit_jobs.py --model-set all
-
-    # Delete all agenticbench jobs
-    python k8s/submit_jobs.py --delete
+Nautilus policy notes baked into generated manifests:
+* use finite Jobs rather than sleep/manual pods;
+* keep CPU, memory, and ephemeral-storage limits within 20% of requests;
+* request nvidia.com/gpu: 1 for GPU-local jobs;
+* request ephemeral-storage for the per-job Ollama model cache emptyDir.
 """
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import subprocess
 import textwrap
+from pathlib import Path
 
 NAMESPACE = "cal-poly-kurfess-ljbarker"
 
-# ── Model sets ────────────────────────────────────────────────────────────────
-
-LOCAL_3B_MODELS  = ["qwen2.5:3b", "llama3.2:3b"]
-LOCAL_7B_MODELS  = ["qwen2.5:7b", "llama3.1:8b"]
-API_MODELS       = ["gpt-oss", "qwen3"]
-
-ALL_FRAMEWORKS   = ["langchain", "autogen", "crewai"]
-ALL_BENCHMARKS   = ["math", "gsm8k", "humaneval", "mbpp", "hotpotqa", "2wikimultihop"]
-
-# ── Config map ────────────────────────────────────────────────────────────────
-# Local models use nautilus_* configs (api_base = http://ollama-service:11434/v1)
-# API models use macos_* configs (api_base = https://ellm.nrp-nautilus.io/v1)
-
-CONFIG_MAP: dict[tuple[str, str], str] = {
-    # 3B local models — all three frameworks
-    ("qwen2.5:3b",  "langchain"): "configs/nautilus_qwen25_3b_langchain.yaml",
-    ("qwen2.5:3b",  "autogen"):   "configs/nautilus_qwen25_3b_autogen.yaml",
-    ("qwen2.5:3b",  "crewai"):    "configs/nautilus_qwen25_3b_crewai.yaml",
-    ("llama3.2:3b", "langchain"): "configs/nautilus_llama32_3b_langchain.yaml",
-    ("llama3.2:3b", "autogen"):   "configs/nautilus_llama32_3b_autogen.yaml",
-    ("llama3.2:3b", "crewai"):    "configs/nautilus_llama32_3b_crewai.yaml",
-    # 7B/8B local models — langchain only (for efficiency)
-    ("qwen2.5:7b",  "langchain"): "configs/nautilus_qwen25_7b_langchain.yaml",
-    ("llama3.1:8b", "langchain"): "configs/nautilus_llama31_8b_langchain.yaml",
-    # API models
-    ("gpt-oss", "langchain"): "configs/macos_gptoss_langchain.yaml",
-    ("gpt-oss", "autogen"):   "configs/macos_gptoss_autogen.yaml",
-    ("gpt-oss", "crewai"):    "configs/macos_gptoss_crewai.yaml",
-    ("qwen3",   "langchain"): "configs/macos_qwen3_langchain.yaml",
-    ("qwen3",   "autogen"):   "configs/macos_qwen3_autogen.yaml",
-    ("qwen3",   "crewai"):    "configs/macos_qwen3_crewai.yaml",
-}
-
+LOCAL_3B_MODELS = ["qwen2.5:3b", "llama3.2:3b"]
+LOCAL_7B_MODELS = ["qwen2.5:7b", "llama3.1:8b"]
+API_MODELS = ["gpt-oss", "qwen3"]
 LOCAL_MODELS = LOCAL_3B_MODELS + LOCAL_7B_MODELS
 
+ALL_FRAMEWORKS = ["langchain", "autogen", "crewai"]
+MULTIAGENT_FRAMEWORKS = ["autogen_multiagent"]
+ALL_BENCHMARKS = ["math", "gsm8k", "humaneval", "mbpp", "hotpotqa", "2wikimultihop"]
 
-def safe(s: str) -> str:
-    return s.lower().replace(".", "-").replace(":", "-").replace("_", "-")
+CONFIG_MAP: dict[tuple[str, str], str] = {
+    # 3B local models: all three single-agent frameworks.
+    ("qwen2.5:3b", "langchain"): "configs/nautilus_qwen25_3b_langchain.yaml",
+    ("qwen2.5:3b", "autogen"): "configs/nautilus_qwen25_3b_autogen.yaml",
+    ("qwen2.5:3b", "crewai"): "configs/nautilus_qwen25_3b_crewai.yaml",
+    ("llama3.2:3b", "langchain"): "configs/nautilus_llama32_3b_langchain.yaml",
+    ("llama3.2:3b", "autogen"): "configs/nautilus_llama32_3b_autogen.yaml",
+    ("llama3.2:3b", "crewai"): "configs/nautilus_llama32_3b_crewai.yaml",
+    # 7B/8B local models: LangChain first to keep the initial GPU campaign bounded.
+    ("qwen2.5:7b", "langchain"): "configs/nautilus_qwen25_7b_langchain.yaml",
+    ("llama3.1:8b", "langchain"): "configs/nautilus_llama31_8b_langchain.yaml",
+    # Multi-agent local/API cells.
+    ("qwen2.5:3b", "autogen_multiagent"): "configs/multiagent_qwen25.yaml",
+    ("gpt-oss", "autogen_multiagent"): "configs/multiagent_gptoss.yaml",
+    ("qwen3", "autogen_multiagent"): "configs/multiagent_qwen3.yaml",
+    # API models.
+    ("gpt-oss", "langchain"): "configs/macos_gptoss_langchain.yaml",
+    ("gpt-oss", "autogen"): "configs/macos_gptoss_autogen.yaml",
+    ("gpt-oss", "crewai"): "configs/macos_gptoss_crewai.yaml",
+    ("qwen3", "langchain"): "configs/macos_qwen3_langchain.yaml",
+    ("qwen3", "autogen"): "configs/macos_qwen3_autogen.yaml",
+    ("qwen3", "crewai"): "configs/macos_qwen3_crewai.yaml",
+}
 
 
-def make_job(model: str, framework: str, benchmark: str) -> str:
-    job_name   = f"ab-{safe(model)}-{safe(framework)}-{safe(benchmark)}"
-    config     = CONFIG_MAP[(model, framework)]
-    is_local   = model in LOCAL_MODELS
+def safe(value: str) -> str:
+    return value.lower().replace(".", "-").replace(":", "-").replace("_", "-")
 
-    # Local model jobs need to reach the Ollama service — no GPU needed on the
-    # experiment runner itself (Ollama handles GPU inference separately).
-    # API model jobs just need network access.
-    resources = textwrap.dedent("""\
-                resources:
-                  requests:
-                    memory: "4Gi"
-                    cpu: "2"
-                  limits:
-                    memory: "4800Mi"
-                    cpu: "2400m"
-    """)
+
+def is_local_model(model: str) -> bool:
+    return model in LOCAL_MODELS
+
+
+def job_name(model: str, framework: str, benchmark: str, local_mode: str) -> str:
+    prefix = "abg" if local_mode == "gpu-job" and is_local_model(model) else "ab"
+    return f"{prefix}-{safe(model)}-{safe(framework)}-{safe(benchmark)}"
+
+
+def local_gpu_resources(model: str) -> str:
+    if model in LOCAL_7B_MODELS:
+        cpu_request = "6"
+        cpu_limit = "7200m"
+        memory_request = "24Gi"
+        memory_limit = "28800Mi"
+        ephemeral_request = "45Gi"
+        ephemeral_limit = "54Gi"
+    else:
+        cpu_request = "4"
+        cpu_limit = "4800m"
+        memory_request = "16Gi"
+        memory_limit = "19200Mi"
+        ephemeral_request = "30Gi"
+        ephemeral_limit = "36Gi"
 
     return textwrap.dedent(f"""\
+        requests:
+          memory: "{memory_request}"
+          cpu: "{cpu_request}"
+          ephemeral-storage: "{ephemeral_request}"
+          nvidia.com/gpu: "1"
+        limits:
+          memory: "{memory_limit}"
+          cpu: "{cpu_limit}"
+          ephemeral-storage: "{ephemeral_limit}"
+          nvidia.com/gpu: "1"
+    """)
+
+
+def cpu_job_resources() -> str:
+    return textwrap.dedent("""\
+        requests:
+          memory: "4Gi"
+          cpu: "2"
+        limits:
+          memory: "4800Mi"
+          cpu: "2400m"
+    """)
+
+
+def wait_for_data_script() -> str:
+    return textwrap.dedent("""\
+                    echo "Waiting for benchmark data on /results/data ..."
+                    for i in $(seq 1 60); do
+                      if [ -f /results/data/math/math_test.jsonl ] && [ -f /results/data/gsm8k/gsm8k_test.jsonl ]; then
+                        echo "Data ready."; break
+                      fi
+                      echo "  Waiting for data... ($i/60)"; sleep 30
+                    done
+    """).rstrip()
+
+
+def make_gpu_local_job(model: str, framework: str, benchmark: str) -> str:
+    name = job_name(model, framework, benchmark, "gpu-job")
+    config = CONFIG_MAP[(model, framework)]
+    resources = local_gpu_resources(model)
+    data_wait = textwrap.indent(wait_for_data_script(), " " * 12)
+    resource_yaml = textwrap.indent(resources.rstrip(), " " * 10)
+
+    manifest = textwrap.dedent(f"""\
         apiVersion: batch/v1
         kind: Job
         metadata:
-          name: {job_name}
+          name: {name}
           namespace: {NAMESPACE}
           labels:
             app: agenticbench
+            execution: gpu-job
             model: {safe(model)}
             framework: {safe(framework)}
             benchmark: {safe(benchmark)}
@@ -110,6 +151,139 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
           ttlSecondsAfterFinished: 259200
           backoffLimit: 0
           template:
+            metadata:
+              labels:
+                app: agenticbench
+                execution: gpu-job
+                model: {safe(model)}
+                framework: {safe(framework)}
+                benchmark: {safe(benchmark)}
+            spec:
+              restartPolicy: Never
+              volumes:
+              - name: results-pvc
+                persistentVolumeClaim:
+                  claimName: agenticbench-results
+              - name: model-cache
+                emptyDir: {{}}
+              containers:
+              - name: agenticbench
+                image: ollama/ollama:latest
+                command: ["/bin/bash", "-c"]
+                args:
+                  - |
+                    set -euo pipefail
+                    echo "=== GPU-local AgenticBench cell: {model} / {framework} / {benchmark} ==="
+                    echo "Node: $(hostname)"
+                    apt-get update -qq
+                    apt-get install -y -qq ca-certificates curl git python3 python3-pip python3-venv 2>/dev/null
+
+                    export OLLAMA_MODELS=/models
+                    export OLLAMA_HOST=0.0.0.0:11434
+                    export OLLAMA_NUM_PARALLEL=1
+                    export OLLAMA_KEEP_ALIVE=-1
+
+                    ollama serve > /tmp/ollama.log 2>&1 &
+                    OLLAMA_PID=$!
+                    trap 'kill "$OLLAMA_PID" 2>/dev/null || true' EXIT
+
+                    echo "Waiting for Ollama API..."
+                    for i in $(seq 1 60); do
+                      if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+                        echo "Ollama ready."; break
+                      fi
+                      sleep 5
+                    done
+
+                    echo "Pulling {model} into per-job model cache..."
+                    ollama pull {model}
+
+                    git clone --depth 1 https://${{GITHUB_PAT}}@github.com/ljbarker/AgenticBench.git /app
+                    cd /app
+                    python3 -m venv /tmp/agenticbench-venv
+                    . /tmp/agenticbench-venv/bin/activate
+                    export PIP_DEFAULT_TIMEOUT=120
+                    export PIP_RETRIES=10
+                    export PIP_DISABLE_PIP_VERSION_CHECK=1
+                    pip install --quiet --timeout 120 --retries 10 --upgrade pip
+                    pip install --quiet --timeout 120 --retries 10 -r requirements.txt
+                    pip install --quiet --timeout 120 --retries 10 -e .
+                    pip install --quiet --timeout 120 --retries 10 "crewai>=1.0.0" litellm
+
+                    python - <<'PY'
+                    from pathlib import Path
+                    path = Path("{config}")
+                    text = path.read_text()
+                    text = text.replace("api_base: http://ollama-service:11434/v1", "api_base: http://localhost:11434/v1")
+                    text = text.replace("energy_backend: psutil", "energy_backend: rapl")
+                    path.write_text(text)
+                    PY
+
+        __WAIT_FOR_DATA__
+                    mkdir -p /results/logs
+                    python scripts/run_experiments.py \\
+                      --config {config} \\
+                      --benchmark {benchmark} \\
+                      --framework {framework} \\
+                      --data-path /results/data \\
+                      --db-path /results/experiments_nautilus_gpu.db \\
+                      --log-file /results/logs/{name}.log
+                    echo "GPU-local cell complete."
+                env:
+                - name: GITHUB_PAT
+                  valueFrom:
+                    secretKeyRef:
+                      name: github-pat
+                      key: token
+                - name: OPENAI_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: agenticbench-api-key
+                      key: OPENAI_API_KEY
+                      optional: true
+                volumeMounts:
+                - name: results-pvc
+                  mountPath: /results
+                - name: model-cache
+                  mountPath: /models
+                resources:
+        __RESOURCES__
+    """)
+    return manifest.replace("__WAIT_FOR_DATA__", data_wait).replace("__RESOURCES__", resource_yaml)
+
+
+def make_cpu_or_service_job(model: str, framework: str, benchmark: str, local_mode: str) -> str:
+    name = job_name(model, framework, benchmark, local_mode)
+    config = CONFIG_MAP[(model, framework)]
+    execution = "service" if is_local_model(model) else "api"
+    db_path = "/results/experiments_nautilus_service.db" if execution == "service" else "/results/experiments_nautilus.db"
+    resources = cpu_job_resources()
+    data_wait = textwrap.indent(wait_for_data_script(), " " * 12)
+    resource_yaml = textwrap.indent(resources.rstrip(), " " * 10)
+
+    manifest = textwrap.dedent(f"""\
+        apiVersion: batch/v1
+        kind: Job
+        metadata:
+          name: {name}
+          namespace: {NAMESPACE}
+          labels:
+            app: agenticbench
+            execution: {execution}
+            model: {safe(model)}
+            framework: {safe(framework)}
+            benchmark: {safe(benchmark)}
+        spec:
+          ttlSecondsAfterFinished: 259200
+          backoffLimit: 0
+          template:
+            metadata:
+              labels:
+                app: agenticbench
+                execution: {execution}
+                model: {safe(model)}
+                framework: {safe(framework)}
+                benchmark: {safe(benchmark)}
             spec:
               restartPolicy: Never
               volumes:
@@ -122,31 +296,29 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
                 command: ["/bin/bash", "-c"]
                 args:
                   - |
-                    set -e
-                    echo "=== {model} / {framework} / {benchmark} on $(hostname) ==="
-                    apt-get update -qq && apt-get install -y -qq git 2>/dev/null
+                    set -euo pipefail
+                    echo "=== {execution} AgenticBench cell: {model} / {framework} / {benchmark} ==="
+                    echo "Node: $(hostname)"
+                    apt-get update -qq
+                    apt-get install -y -qq git 2>/dev/null
                     git clone --depth 1 https://${{GITHUB_PAT}}@github.com/ljbarker/AgenticBench.git /app
                     cd /app
-                    pip install --quiet -r requirements.txt
-                    pip install --quiet -e .
-                    pip install --quiet "crewai>=1.0.0" litellm
-                    # Wait for benchmark data to be available on the PVC
-                    echo "Waiting for benchmark data..."
-                    for i in $(seq 1 60); do
-                      if [ -f /results/data/math/math_test.jsonl ] && [ -f /results/data/gsm8k/gsm8k_test.jsonl ]; then
-                        echo "Data ready."; break
-                      fi
-                      echo "  Waiting... ($i/60)"; sleep 30
-                    done
+                    export PIP_DEFAULT_TIMEOUT=120
+                    export PIP_RETRIES=10
+                    export PIP_DISABLE_PIP_VERSION_CHECK=1
+                    pip install --quiet --timeout 120 --retries 10 -r requirements.txt
+                    pip install --quiet --timeout 120 --retries 10 -e .
+                    pip install --quiet --timeout 120 --retries 10 "crewai>=1.0.0" litellm
+        __WAIT_FOR_DATA__
                     mkdir -p /results/logs
                     python scripts/run_experiments.py \\
                       --config {config} \\
                       --benchmark {benchmark} \\
                       --framework {framework} \\
                       --data-path /results/data \\
-                      --db-path /results/experiments_nautilus.db \\
-                      --log-file /results/logs/{job_name}.log
-                    echo "Done."
+                      --db-path {db_path} \\
+                      --log-file /results/logs/{name}.log
+                    echo "Cell complete."
                 env:
                 - name: OPENAI_API_KEY
                   valueFrom:
@@ -162,98 +334,155 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
                 - name: results-pvc
                   mountPath: /results
                 resources:
-                  requests:
-                    memory: "4Gi"
-                    cpu: "2"
-                  limits:
-                    memory: "4800Mi"
-                    cpu: "2400m"
+        __RESOURCES__
     """)
+    return manifest.replace("__WAIT_FOR_DATA__", data_wait).replace("__RESOURCES__", resource_yaml)
+
+
+def make_job(model: str, framework: str, benchmark: str, local_mode: str) -> str:
+    if is_local_model(model) and local_mode == "gpu-job":
+        return make_gpu_local_job(model, framework, benchmark)
+    return make_cpu_or_service_job(model, framework, benchmark, local_mode)
+
+
+def kubectl_binary() -> str:
+    found = shutil.which("kubectl")
+    if found:
+        return found
+    windows_winget = Path(r"C:\Users\Logan\AppData\Local\Microsoft\WinGet\Links\kubectl.exe")
+    if windows_winget.exists():
+        return str(windows_winget)
+    return "kubectl"
+
+
+def kubectl_env() -> dict[str, str]:
+    env = os.environ.copy()
+    krew_path = str(Path.home() / ".krew" / "bin")
+    if Path(krew_path).exists():
+        env["PATH"] = krew_path + os.pathsep + env.get("PATH", "")
+    return env
 
 
 def kubectl_apply(manifest: str, dry_run: bool) -> bool:
+    name_line = next((line.strip() for line in manifest.splitlines() if line.strip().startswith("name:")), "")
     if dry_run:
-        lines = manifest.strip().splitlines()
-        print(f"    {lines[3].strip()} ...")  # print the name line
+        print(f"    {name_line} ...")
         return True
-    # Include kubelogin plugin path and skip schema validation to avoid
-    # auth token refresh issues when called from a subprocess.
-    kubectl_path = r"C:\Users\Logan\AppData\Local\Microsoft\WinGet\Links\kubectl.exe"
-    krew_path = r"C:\Users\Logan\.krew\bin"
-    import os
-    env = os.environ.copy()
-    env["PATH"] = krew_path + ";" + env.get("PATH", "")
-    r = subprocess.run(
-        [kubectl_path, "apply", "--validate=false", "-f", "-"],
+
+    result = subprocess.run(
+        [kubectl_binary(), "apply", "--validate=false", "-f", "-"],
         input=manifest.encode(),
         capture_output=True,
-        env=env,
+        env=kubectl_env(),
     )
-    out = (r.stdout + r.stderr).decode().strip()
-    print(f"    {out}")
-    # "created" or "unchanged" both mean success
-    return r.returncode == 0 or "unchanged" in out or "created" in out
+    output = (result.stdout + result.stderr).decode().strip()
+    print(f"    {output}")
+    return result.returncode == 0 or "unchanged" in output or "created" in output
 
 
-def delete_jobs() -> None:
-    r = subprocess.run(
-        ["kubectl", "delete", "jobs", "-n", NAMESPACE, "-l", "app=agenticbench"],
-        capture_output=True, text=True,
+def delete_jobs(execution: str | None) -> None:
+    selector = "app=agenticbench"
+    if execution:
+        selector += f",execution={execution}"
+    result = subprocess.run(
+        [kubectl_binary(), "delete", "jobs", "-n", NAMESPACE, "-l", selector],
+        capture_output=True,
+        text=True,
+        env=kubectl_env(),
     )
-    print(r.stdout or r.stderr)
+    print(result.stdout or result.stderr)
+
+
+def resolve_models(model_set: str, explicit_models: list[str] | None) -> list[str]:
+    if explicit_models:
+        return explicit_models
+    if model_set == "local3b":
+        return LOCAL_3B_MODELS
+    if model_set == "local7b":
+        return LOCAL_7B_MODELS
+    if model_set == "api":
+        return API_MODELS
+    return LOCAL_3B_MODELS + LOCAL_7B_MODELS + API_MODELS
+
+
+def build_cells(
+    models: list[str],
+    frameworks: list[str],
+    benchmarks: list[str],
+    include_multiagent: bool,
+) -> list[tuple[str, str, str]]:
+    selected_frameworks = list(frameworks)
+    if include_multiagent:
+        selected_frameworks.extend(MULTIAGENT_FRAMEWORKS)
+
+    return [
+        (model, framework, benchmark)
+        for model in models
+        for framework in selected_frameworks
+        for benchmark in benchmarks
+        if (model, framework) in CONFIG_MAP
+    ]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--delete",  action="store_true")
-    parser.add_argument("--model-set", default="local3b",
-                        choices=["local3b", "local7b", "api", "all"],
-                        help="Which model set to submit")
-    parser.add_argument("--models",     nargs="+")
+    parser.add_argument("--delete", action="store_true")
+    parser.add_argument(
+        "--delete-execution",
+        choices=["gpu-job", "service", "api"],
+        help="When deleting, restrict to one execution mode.",
+    )
+    parser.add_argument(
+        "--model-set",
+        default="local3b",
+        choices=["local3b", "local7b", "api", "all"],
+        help="Which model set to submit.",
+    )
+    parser.add_argument(
+        "--local-mode",
+        default="gpu-job",
+        choices=["gpu-job", "service"],
+        help="How to run local Ollama models on Nautilus.",
+    )
+    parser.add_argument("--include-multiagent", action="store_true")
+    parser.add_argument("--models", nargs="+")
     parser.add_argument("--frameworks", nargs="+", default=ALL_FRAMEWORKS)
     parser.add_argument("--benchmarks", nargs="+", default=ALL_BENCHMARKS)
     args = parser.parse_args()
 
     if args.delete:
-        delete_jobs(); return
+        delete_jobs(args.delete_execution)
+        return
 
-    # Resolve model list
-    if args.models:
-        models = args.models
-    elif args.model_set == "local3b":
-        models = LOCAL_3B_MODELS
-    elif args.model_set == "local7b":
-        models = LOCAL_7B_MODELS
-        args.frameworks = ["langchain"]   # 7b only tested with langchain
-    elif args.model_set == "api":
-        models = API_MODELS
-    else:  # all
-        models = LOCAL_3B_MODELS + LOCAL_7B_MODELS + API_MODELS
+    models = resolve_models(args.model_set, args.models)
+    if args.model_set == "local7b" and not args.models:
+        args.frameworks = ["langchain"]
 
-    cells = [
-        (m, f, b)
-        for m in models
-        for f in args.frameworks
-        for b in args.benchmarks
-        if (m, f) in CONFIG_MAP
-    ]
+    cells = build_cells(
+        models=models,
+        frameworks=args.frameworks,
+        benchmarks=args.benchmarks,
+        include_multiagent=args.include_multiagent,
+    )
 
     print(f"Submitting {len(cells)} jobs to '{NAMESPACE}'")
+    print(f"  local mode: {args.local_mode}")
     if args.dry_run:
         print("[DRY RUN]\n")
 
     ok = failed = 0
-    for model, fw, bench in cells:
-        print(f"  {safe(model)}-{safe(fw)}-{safe(bench)}", end=" ")
-        if kubectl_apply(make_job(model, fw, bench), args.dry_run):
+    for model, framework, benchmark in cells:
+        print(f"  {safe(model)}-{safe(framework)}-{safe(benchmark)}", end=" ")
+        manifest = make_job(model, framework, benchmark, args.local_mode)
+        if kubectl_apply(manifest, args.dry_run):
             ok += 1
         else:
             failed += 1
 
     print(f"\nSubmitted: {ok}  Failed: {failed}")
     if not args.dry_run:
-        print(f"\nMonitor:")
+        print("\nMonitor:")
         print(f"  kubectl get jobs -n {NAMESPACE} -l app=agenticbench")
         print(f"  kubectl get pods -n {NAMESPACE} -l app=agenticbench")
 

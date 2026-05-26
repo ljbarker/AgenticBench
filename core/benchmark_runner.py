@@ -71,7 +71,7 @@ class BenchmarkRunner:
         """Collect system info, failing gracefully if unavailable."""
         try:
             from utils.system_info import collect_system_info
-            backend = self.energy_profiler.backend
+            backend = self.energy_profiler.last_backend_used
             return collect_system_info(
                 energy_backend_used=backend,
                 energy_is_estimated=energy_is_estimated,

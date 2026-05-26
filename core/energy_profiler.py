@@ -1,7 +1,8 @@
 """Energy profiling utilities.
 
-Primary path: RAPL sysfs (Linux, hardware-accurate CPU).
-Secondary: nvidia-smi polling (cross-platform GPU power measurement).
+Primary path: RAPL sysfs + nvidia-smi (Linux, hardware-accurate CPU + GPU).
+Secondary: RAPL sysfs only (Linux, hardware-accurate CPU).
+Tertiary: nvidia-smi polling (cross-platform GPU power measurement).
 Fallback: psutil CPU% + TDP scaling + nvidia-smi GPU power (cross-platform estimate).
 
 On Windows/macOS with an NVIDIA GPU, the monitor combines:
@@ -67,13 +68,15 @@ class EnergyProfiler:
     """Wrapper that measures energy consumption during benchmark runs.
 
     Strategy (in priority order):
-    1. RAPL sysfs (Linux only) — hardware-accurate CPU energy
-    2. psutil CPU% + nvidia-smi GPU power polling — cross-platform, real GPU watts
-    3. psutil CPU% only — cross-platform CPU estimate (no GPU)
+    1. RAPL sysfs + nvidia-smi — hardware-accurate CPU and GPU energy
+    2. RAPL sysfs — hardware-accurate CPU energy
+    3. psutil CPU% + nvidia-smi GPU power polling — estimated CPU, real GPU watts
+    4. psutil CPU% only — cross-platform CPU estimate (no GPU)
     """
 
     def __init__(self, backend: str = "rapl"):
         self.backend = backend
+        self.last_backend_used = backend
         self.monitor: Any = None
         self._tdp_w = _get_system_tdp()
         self._ram_gb = psutil.virtual_memory().total / (1024 ** 3)
@@ -115,6 +118,15 @@ class EnergyProfiler:
         """Start energy monitoring."""
         if self.backend == "rapl" and self.backend_available:
             try:
+                if self._gpu_available:
+                    self.monitor = _RAPLAndNvidiaMonitor()
+                    self.monitor.start()
+                    logger.info(
+                        "Energy monitoring started with RAPL + nvidia-smi "
+                        "(hardware-accurate CPU package + GPU)"
+                    )
+                    return
+
                 self.monitor = _PerunRAPLMonitor()
                 self.monitor.start()
                 logger.info("Energy monitoring started with RAPL (hardware-accurate CPU)")
@@ -139,6 +151,7 @@ class EnergyProfiler:
         """Stop monitoring and return energy metrics."""
         if self.monitor is None:
             logger.warning("stop() called without start(); returning zero metrics")
+            self.last_backend_used = "fallback"
             return EnergyMetrics(
                 total_energy_j=0.0, avg_power_w=0.0, peak_power_w=0.0,
                 cpu_energy_j=0.0, gpu_energy_j=0.0, memory_energy_j=0.0,
@@ -146,7 +159,9 @@ class EnergyProfiler:
             )
         raw = self.monitor.stop()
         self.monitor = None
-        return self._parse_energy_data(raw)
+        parsed = self._parse_energy_data(raw)
+        self.last_backend_used = parsed.backend
+        return parsed
 
     def _parse_energy_data(self, raw: Any) -> EnergyMetrics:
         if isinstance(raw, EnergyMetrics):
@@ -339,3 +354,62 @@ class _PerunRAPLMonitor:
 
 # Keep FallbackMonitor as a named alias for backward compatibility with tests
 FallbackMonitor = _PsutilMonitor
+
+
+class _RAPLAndNvidiaMonitor:
+    """Linux monitor combining RAPL CPU package energy with nvidia-smi GPU power."""
+
+    _SAMPLE_INTERVAL = 0.5
+
+    def __init__(self):
+        self._rapl = _PerunRAPLMonitor()
+        self._samples: list[tuple[float, float]] = []
+        self._thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._start_time: float | None = None
+
+    def start(self) -> None:
+        self._samples = []
+        self._stop_event.clear()
+        self._start_time = time.time()
+        self._rapl.start()
+        self._thread = threading.Thread(target=self._sample_loop, daemon=True)
+        self._thread.start()
+
+    def _sample_loop(self) -> None:
+        while not self._stop_event.is_set():
+            gpu_w = _nvidia_smi_power_w()
+            if gpu_w is not None:
+                self._samples.append((time.time(), gpu_w))
+            self._stop_event.wait(self._SAMPLE_INTERVAL)
+
+    def stop(self) -> dict:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+        duration = time.time() - (self._start_time or time.time())
+        rapl = self._rapl.stop()
+        cpu_energy = float(rapl.get("cpu_energy_j", rapl.get("total_energy_j", 0.0)))
+        avg_cpu_power = float(rapl.get("avg_power_w", 0.0))
+        peak_cpu_power = float(rapl.get("peak_power_w", avg_cpu_power))
+
+        gpu_watts = [sample[1] for sample in self._samples]
+        avg_gpu_power = sum(gpu_watts) / len(gpu_watts) if gpu_watts else 0.0
+        peak_gpu_power = max(gpu_watts) if gpu_watts else 0.0
+        gpu_energy = avg_gpu_power * duration
+
+        total_energy = cpu_energy + gpu_energy
+        avg_power = total_energy / duration if duration > 0 else 0.0
+
+        return {
+            "total_energy_j": total_energy,
+            "avg_power_w": avg_power,
+            "peak_power_w": peak_cpu_power + peak_gpu_power,
+            "cpu_energy_j": cpu_energy,
+            "gpu_energy_j": gpu_energy,
+            "memory_energy_j": 0.0,
+            "backend": "rapl+nvidia-smi",
+            "is_estimated": False,
+            "duration_s": duration,
+        }

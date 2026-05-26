@@ -6,7 +6,7 @@ AgenticBench measures energy consumption during every trial. This document expla
 
 ## Measurement strategy
 
-Three backends are tried in priority order:
+Backends are tried in priority order. On Linux GPU nodes, AgenticBench combines RAPL CPU package energy with `nvidia-smi` GPU power when both are available; this `rapl+nvidia-smi` path is the preferred mode for Nautilus GPU-local Ollama jobs because the benchmark and inference server run in the same GPU container.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -32,6 +32,22 @@ Three backends are tried in priority order:
 │  → is_estimated = True                                          │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+---
+
+## RAPL + nvidia-smi (Linux GPU nodes)
+
+When `energy_backend: rapl` is requested and both `/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj` and `nvidia-smi` are available, AgenticBench records:
+
+```
+cpu_energy_j = RAPL package energy delta
+gpu_energy_j = average nvidia-smi power.draw * duration
+total_energy_j = cpu_energy_j + gpu_energy_j
+backend = rapl+nvidia-smi
+is_estimated = False
+```
+
+This is the preferred path for Nautilus `--local-mode gpu-job` experiments. In that mode, the Job starts Ollama and runs the benchmark in the same GPU container, so the GPU power samples correspond to the local model inference workload for that experiment cell.
 
 ---
 
@@ -104,6 +120,8 @@ total_energy_j = cpu_energy_j + gpu_energy_j + ram_energy_j
 
 The `is_estimated` flag is `True` whenever **any** energy component is estimated rather than hardware-measured.
 
+For Nautilus GPU-local jobs on Linux nodes with both RAPL and NVIDIA power sensors, the combined `rapl+nvidia-smi` backend sets `is_estimated = False` because both CPU package and GPU energy are hardware-backed. RAM energy is not estimated in that path.
+
 | Platform | CPU | GPU | RAM | `is_estimated` |
 |---|---|---|---|---|
 | Linux + Intel RAPL | hardware (RAPL) | — | — | False |
@@ -121,7 +139,7 @@ The `is_estimated` flag is `True` whenever **any** energy component is estimated
 
 During LLM inference, GPU utilization typically peaks at 80–95%. The nvidia-smi polling captures this accurately. CPU utilization during inference is low (the GPU does the heavy lifting), so the CPU estimate is a small fraction of total energy.
 
-For local models (Ollama), the GPU handles all inference. For API models, the GPU on the client machine is idle — energy reflects only the client-side overhead (HTTP, JSON parsing, etc.), not the server-side inference cost.
+For local models (Ollama), the GPU handles inference only when Ollama runs in the measured process/container. On Nautilus, `--local-mode gpu-job` starts Ollama inside the benchmark Job and captures that GPU draw. `--local-mode service` calls a separate shared Ollama Deployment, so the experiment Job's energy does not include the server GPU. For API models, the GPU on the client machine is idle; energy reflects only client-side overhead (HTTP, JSON parsing, framework orchestration), not server-side inference cost.
 
 ---
 

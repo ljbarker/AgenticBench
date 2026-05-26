@@ -85,8 +85,28 @@ Full documentation is in [`docs/`](docs/):
 | [docs/configuration.md](docs/configuration.md) | Full YAML config reference |
 | [docs/experiments.md](docs/experiments.md) | Running experiments and analyzing results |
 | [docs/energy.md](docs/energy.md) | Energy measurement backends |
+| [docs/nautilus.md](docs/nautilus.md) | NRP Nautilus Kubernetes setup, local GPU jobs, and result collection |
 | [docs/extending.md](docs/extending.md) | Adding new benchmarks, frameworks, tools |
 | [docs/api.md](docs/api.md) | Python API reference |
+
+---
+
+## NRP Nautilus cluster runs
+
+Cluster submission lives in `k8s/submit_jobs.py`. For thesis-grade local-model energy measurements, use GPU-local jobs so Ollama and the benchmark run in the same GPU container:
+
+```bash
+# Local 3B matrix with per-cell GPU energy measurement
+python k8s/submit_jobs.py --model-set local3b --local-mode gpu-job
+
+# API model matrix
+python k8s/submit_jobs.py --model-set api
+
+# Add AutoGen Planner+Executor cells where configs exist
+python k8s/submit_jobs.py --model-set all --include-multiagent --benchmarks math gsm8k
+```
+
+The older shared `ollama-service` path remains available with `--local-mode service`, but its per-cell rows exclude the service GPU and should be treated as throughput/correctness evidence rather than local-model energy evidence.
 
 ---
 

@@ -115,7 +115,7 @@ MultiAgentAutoGenAdapter.execute_task(task)
 
 **Config keys used:** Same as `autogen`. Use `agent_pattern: autogen_planner_executor` to label results.
 
-**Config files:** `configs/multiagent_gptoss.yaml`, `configs/multiagent_qwen25.yaml`
+**Config files:** `configs/multiagent_gptoss.yaml`, `configs/multiagent_qwen25.yaml`, `configs/multiagent_qwen3.yaml`
 
 **Running multi-agent cells:**
 ```bash
@@ -124,6 +124,14 @@ python scripts/run_stratified_experiments.py \
   --models gpt-oss qwen2.5:3b \
   --db-path results/experiments_stratified.db
 ```
+
+On Nautilus, the submitter can include available multi-agent cells:
+
+```bash
+python k8s/submit_jobs.py --model-set all --include-multiagent --benchmarks math gsm8k
+```
+
+For local multi-agent energy evidence, use `--local-mode gpu-job` so Ollama and the Planner+Executor benchmark run in the same GPU Job.
 
 ---
 

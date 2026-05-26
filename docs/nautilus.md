@@ -410,9 +410,25 @@ spec:
 
 ## 11. Running AgenticBench on Nautilus
 
-AgenticBench ships a `k8s/` directory with everything needed to run the full API-model experiment matrix on the cluster. Each `(model, framework, benchmark)` cell becomes an independent Kubernetes Job that writes results to a shared PVC.
+AgenticBench ships a `k8s/` directory with everything needed to run API, local Ollama, and multi-agent experiment cells on NRP Nautilus. Each `(model, framework, benchmark)` cell becomes a finite Kubernetes Job that writes results to a shared PVC.
 
-> **Note:** Only API models (`gpt-oss`, `qwen3`) are supported on the cluster. Local Ollama models require a GPU node with Ollama installed and are not included in the cluster workflow.
+The cluster workflow follows the current NRP guidance:
+
+- Use Jobs for batch computation and avoid `sleep`/manual-interactive jobs: https://nrp.ai/documentation/userdocs/running/jobs
+- Request GPUs with `nvidia.com/gpu: "1"` unless a special GPU type is required: https://nrp.ai/documentation/userdocs/running/gpu-pods
+- Keep CPU, memory, and ephemeral-storage limits within 20% of requests: https://nrp.ai/documentation/userdocs/start/policies/
+- Use CephFS (`ReadWriteMany`) for shared results/data and RBD (`ReadWriteOnce`) for single-pod model caches: https://nrp.ai/documentation/userdocs/storage/ceph/
+
+### Local-model execution modes
+
+`k8s/submit_jobs.py` supports two local Ollama modes:
+
+| Mode | Use for | Energy interpretation |
+|---|---|---|
+| `--local-mode gpu-job` | Thesis local-model energy measurements | Starts Ollama inside each GPU Job, requests one GPU, and measures the same container with RAPL + `nvidia-smi` when available. Results go to `/results/experiments_nautilus_gpu.db`. |
+| `--local-mode service` | Throughput/correctness smoke runs | CPU experiment Jobs call the shared `ollama-service` Deployment. Per-cell energy excludes the Ollama GPU server, so do not use these rows as local-model energy evidence. Results go to `/results/experiments_nautilus_service.db`. |
+
+API-model jobs continue to use the NRP OpenAI-compatible endpoint and write to `/results/experiments_nautilus.db`.
 
 ### 11.1 One-time cluster setup
 
@@ -423,6 +439,14 @@ kubectl apply -f k8s/pvc-results.yaml
 ```
 
 This creates a 5 Gi `ReadWriteMany` Ceph volume (`agenticbench-results`) that all experiment jobs mount at `/results`. The SQLite database, benchmark data, and per-job logs all live here.
+
+**Optional - Create the shared service-mode model PVC**
+
+```bash
+kubectl apply -f k8s/pvc-models.yaml
+```
+
+This creates a 50 Gi `ReadWriteOnce` RBD volume (`agenticbench-models`) used only by the shared `ollama` Deployment in service mode. GPU-local Jobs instead use per-job `emptyDir` model caches with explicit `ephemeral-storage` requests.
 
 **Step 2 — Create the API key secret**
 
@@ -458,7 +482,16 @@ kubectl get jobs -n cal-poly-kurfess-ljbarker -w
 kubectl logs -n cal-poly-kurfess-ljbarker -l job-name=agenticbench-download-data
 ```
 
-This one-time job clones the repo, runs `scripts/download_data.py`, and copies all benchmark data to `/results/data` on the PVC. Experiment jobs then read from `/results/data` without re-downloading.
+This one-time job clones the repo, runs `scripts/download_data.py`, and copies all benchmark data to `/results/data` on the PVC. Experiment jobs poll for `/results/data/math/math_test.jsonl` and `/results/data/gsm8k/gsm8k_test.jsonl` before starting.
+
+**Optional - Start shared Ollama service mode**
+
+```bash
+kubectl apply -f k8s/ollama-deployment.yaml
+kubectl get deployment,svc -n cal-poly-kurfess-ljbarker -l app=ollama
+```
+
+Use this only with `--local-mode service`. GPU-local jobs start their own temporary Ollama server and do not need the shared Deployment.
 
 ### 11.2 Submitting experiment jobs
 
@@ -468,14 +501,26 @@ This one-time job clones the repo, runs `scripts/download_data.py`, and copies a
 # Dry run — print what would be submitted (no cluster changes)
 python k8s/submit_jobs.py --dry-run
 
-# Submit all 36 API-model cells (6 models × 3 frameworks × 6 benchmarks)
-python k8s/submit_jobs.py
+# Submit all local 3B single-agent cells as GPU-local energy jobs
+python k8s/submit_jobs.py --model-set local3b --local-mode gpu-job
+
+# Submit 7B/8B LangChain local cells as GPU-local energy jobs
+python k8s/submit_jobs.py --model-set local7b --local-mode gpu-job
+
+# Submit API-model cells
+python k8s/submit_jobs.py --model-set api
 
 # Submit a subset
-python k8s/submit_jobs.py --models gpt-oss --benchmarks math gsm8k
+python k8s/submit_jobs.py --models qwen2.5:3b --frameworks langchain --benchmarks math gsm8k
+
+# Include AutoGen Planner+Executor multi-agent cells where configs exist
+python k8s/submit_jobs.py --model-set all --include-multiagent --benchmarks math gsm8k
 
 # Delete all running/completed agenticbench jobs
 python k8s/submit_jobs.py --delete
+
+# Delete only GPU-local jobs
+python k8s/submit_jobs.py --delete --delete-execution gpu-job
 ```
 
 **CLI flags:**
@@ -484,23 +529,34 @@ python k8s/submit_jobs.py --delete
 | --- | --- | --- |
 | `--dry-run` | false | Print manifests without submitting |
 | `--delete` | false | Delete all jobs with `app=agenticbench` label |
-| `--models` | `gpt-oss qwen3` | Restrict to specific models |
+| `--delete-execution` | none | Restrict deletion to `gpu-job`, `service`, or `api` jobs |
+| `--model-set` | `local3b` | Select `local3b`, `local7b`, `api`, or `all` |
+| `--local-mode` | `gpu-job` | Select `gpu-job` or `service` for local Ollama models |
+| `--include-multiagent` | false | Include `autogen_multiagent` cells where configs exist |
+| `--models` | from `--model-set` | Restrict to specific models |
 | `--frameworks` | all | Restrict to specific frameworks |
 | `--benchmarks` | all | Restrict to specific benchmarks |
 
-Each submitted job:
+Each submitted API/service job:
 
 - Clones the repo from GitHub at runtime (`python:3.12-slim` base image)
 - Installs all dependencies from `requirements.txt`, then installs the package in editable mode (`pip install -e .`), then installs `crewai` and `litellm`
-- Waits up to 30 minutes for benchmark data to appear on the PVC (polls every 30 s, up to 60 attempts) — this ensures jobs don't start before `job-download-data` has finished writing to `/results/data`
+- Waits up to 30 minutes for benchmark data to appear on the PVC
 - Runs `scripts/run_experiments.py` for its assigned cell
-- Writes results to `/results/experiments_nautilus.db` on the shared PVC
+- Writes API results to `/results/experiments_nautilus.db` or service-mode local results to `/results/experiments_nautilus_service.db`
 - Writes a per-job log to `/results/logs/<job-name>.log`
 - Is labelled `app=agenticbench` for easy bulk selection
-- Has `backoffLimit: 0` — no retries; re-submit manually if needed
+- Has `backoffLimit: 0` so failures are inspected and re-submitted manually
 - Keeps completed pod logs for 3 days (`ttlSecondsAfterFinished: 259200`)
 
-**Resource allocation per job:** 2–4 CPU cores, 4–8 Gi RAM (no GPU required for API models).
+Each submitted GPU-local job:
+
+- Uses `ollama/ollama:latest`, starts `ollama serve`, pulls exactly the requested model, then runs AgenticBench in the same container
+- Requests one GPU (`nvidia.com/gpu: "1"`), 16-24 Gi RAM, and 30-45 Gi ephemeral storage depending on model size
+- Uses a per-job `emptyDir` model cache so multiple GPU Jobs do not fight over a `ReadWriteOnce` model PVC
+- Rewrites the cloned config to use `api_base: http://localhost:11434/v1`
+- Writes results to `/results/experiments_nautilus_gpu.db`
+- Allows the profiler to capture RAPL CPU package energy plus `nvidia-smi` GPU power when both are available
 
 ### 11.3 Monitoring jobs
 
@@ -514,6 +570,9 @@ kubectl get pods -n cal-poly-kurfess-ljbarker -l app=agenticbench -o wide
 # Stream logs from a specific job's pod
 kubectl logs -n cal-poly-kurfess-ljbarker -l job-name=ab-gpt-oss-langchain-math -f
 
+# GPU-local job names use abg-...
+kubectl logs -n cal-poly-kurfess-ljbarker -l job-name=abg-qwen2-5-3b-langchain-math -f
+
 # Describe a job for events and status
 kubectl describe job ab-gpt-oss-langchain-math -n cal-poly-kurfess-ljbarker
 
@@ -521,7 +580,7 @@ kubectl describe job ab-gpt-oss-langchain-math -n cal-poly-kurfess-ljbarker
 kubectl get events -n cal-poly-kurfess-ljbarker --sort-by=.metadata.creationTimestamp
 ```
 
-Job names follow the pattern `ab-<model>-<framework>-<benchmark>` with dots, colons, and underscores replaced by hyphens (e.g., `ab-gpt-oss-langchain-math`).
+API and service-mode job names follow `ab-<model>-<framework>-<benchmark>`. GPU-local job names use `abg-<model>-<framework>-<benchmark>`. Dots, colons, and underscores are replaced by hyphens.
 
 ### 11.4 Collecting results
 
@@ -535,6 +594,9 @@ kubectl apply -f k8s/collect_results.yaml
 kubectl get pod agenticbench-collector -n cal-poly-kurfess-ljbarker -w
 
 # 3. Copy the database
+kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus_gpu.db \
+  results/experiments_nautilus_gpu.db
+
 kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus.db \
   results/experiments_nautilus.db
 
@@ -542,9 +604,10 @@ kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments
 kubectl delete pod agenticbench-collector -n cal-poly-kurfess-ljbarker
 ```
 
-Once you have `results/experiments_nautilus.db` locally, use the standard analysis tools:
+Once you have a database locally, use the standard analysis tools:
 
 ```bash
+python scripts/analyze_results.py --db-path results/experiments_nautilus_gpu.db
 python scripts/analyze_results.py --db-path results/experiments_nautilus.db
 python scripts/_extract_results.py  # flat results table for thesis analysis
 ```
@@ -560,3 +623,6 @@ python scripts/_extract_results.py  # flat results table for thesis analysis
 | DB write conflicts | Multiple jobs writing simultaneously | The PVC uses `ReadWriteMany` (CephFS); SQLite WAL mode handles concurrent writes |
 | Job completed but no DB row | `run_experiments.py` error | Check `/results/logs/<job-name>.log` via the collector pod |
 | Job stuck in `Running` for 30+ min before experiment starts | `job-download-data` hasn't finished yet | Check its logs; jobs poll for data up to 30 min then proceed regardless |
+| Pip download timeout | Transient PyPI/files.pythonhosted.org read timeout | Re-submit the job; generated manifests set `PIP_DEFAULT_TIMEOUT=120` and `--retries 10` to reduce this failure mode |
+| GPU-local job evicted | Model cache or pip installs exceeded ephemeral storage | Increase the `ephemeral-storage` request/limit in `k8s/submit_jobs.py` while keeping limit <= 1.2x request |
+| GPU-local job has low GPU energy | Ollama did not use the assigned GPU or `nvidia-smi` is unavailable | Check the pod log for `nvidia-smi`, Ollama model loading, and GPU scheduling events |

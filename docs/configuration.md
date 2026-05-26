@@ -201,11 +201,13 @@ The stratified campaign uses the `macos_*` configs exclusively. The `thesis_*` c
 
 ### Nautilus cluster configs (`nautilus_*`)
 
-Nautilus configs differ from local configs in three ways:
+Nautilus configs differ from workstation configs in three ways:
 
-- `energy_backend: rapl` — Linux cluster nodes expose RAPL hardware counters
-- `api_base: http://ollama-service:11434/v1` — points to the in-cluster Ollama `ClusterIP` service instead of `localhost`
+- `energy_backend: rapl` — Linux cluster nodes may expose RAPL hardware counters; on GPU-local jobs this combines with `nvidia-smi` when available
+- `api_base: http://ollama-service:11434/v1` — points to the in-cluster Ollama `ClusterIP` service for `--local-mode service`
 - `num_trials: 3` — cluster throughput is high enough to run 3 trials even for local models
+
+For thesis energy runs, `k8s/submit_jobs.py --local-mode gpu-job` rewrites the cloned config at job start to use `api_base: http://localhost:11434/v1`, because that Job starts Ollama in the same GPU container that runs AgenticBench. This makes the energy profiler's `rapl+nvidia-smi` measurements attributable to the local model inference workload. Service-mode configs are still useful for correctness and throughput checks, but their benchmark-process energy excludes the shared Ollama Deployment's GPU.
 
 ```yaml
 # nautilus_qwen25_3b_langchain.yaml — qwen2.5:3b via in-cluster Ollama + LangChain

@@ -1,6 +1,9 @@
 # One-time pod to copy results from the PVC back to local machine.
 # Run: kubectl apply -f k8s/collect-results.yaml
-# Then: kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus.db results/experiments_nautilus.db
+# Then copy whichever database you need:
+#   kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus_gpu.db results/experiments_nautilus_gpu.db
+#   kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus_service.db results/experiments_nautilus_service.db
+#   kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus.db results/experiments_nautilus.db
 # Then: kubectl delete pod agenticbench-collector -n cal-poly-kurfess-ljbarker
 apiVersion: v1
 kind: Pod
@@ -11,7 +14,7 @@ spec:
   containers:
   - name: collector
     image: busybox
-    command: ["sh", "-c", "echo 'Ready to copy results. Run: kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus.db results/experiments_nautilus.db' && sleep 3600"]
+    command: ["sh", "-c", "echo 'Ready to copy results from /results. Copy experiments_nautilus_gpu.db, experiments_nautilus_service.db, or experiments_nautilus.db as needed.' && sleep 3600"]
     volumeMounts:
     - name: results-pvc
       mountPath: /results

@@ -153,6 +153,36 @@ python scripts/_extract_results.py
 
 ---
 
+## Nautilus cluster campaign
+
+Use `k8s/submit_jobs.py` for Kubernetes-backed experiments on NRP Nautilus. Local-model energy evidence should use GPU-local jobs:
+
+```bash
+# Local 3B single-agent matrix, measured in the same GPU container as Ollama
+python k8s/submit_jobs.py --model-set local3b --local-mode gpu-job
+
+# Larger local models, LangChain first
+python k8s/submit_jobs.py --model-set local7b --local-mode gpu-job
+
+# API model matrix
+python k8s/submit_jobs.py --model-set api
+
+# Add available AutoGen Planner+Executor cells
+python k8s/submit_jobs.py --model-set all --include-multiagent --benchmarks math gsm8k
+```
+
+Cluster databases are separated by measurement meaning:
+
+| Database | Contents | Energy interpretation |
+|---|---|---|
+| `/results/experiments_nautilus_gpu.db` | `--local-mode gpu-job` local Ollama cells | Best local-model energy evidence; benchmark and Ollama share the GPU Job |
+| `/results/experiments_nautilus_service.db` | `--local-mode service` local Ollama cells | Throughput/correctness only; excludes shared Ollama Deployment GPU |
+| `/results/experiments_nautilus.db` | API endpoint cells | Client-side framework/API overhead only |
+
+See [nautilus.md](nautilus.md) for PVC setup, secrets, monitoring, and result collection.
+
+---
+
 ### Campaign analysis report
 
 `scripts/_campaign_analysis.py` reads `results/experiments_stratified.db` and prints a structured health report for the full 84-cell matrix. Run it from the `AgenticBench/` directory:
