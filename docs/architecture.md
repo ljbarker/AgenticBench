@@ -115,15 +115,16 @@ Each adapter extends `BaseAdapter` and implements:
 
 ```
 FRAMEWORK_REGISTRY = {
-    "langchain":       LangChainAdapter,
-    "autogen":         AutoGenAdapter,
-    "crewai":          CrewAIAdapter,
-    "baseline_empty":  EmptyBaselineAdapter,
-    "baseline_random": RandomBaselineAdapter,
+    "langchain":          LangChainAdapter,
+    "autogen":            AutoGenAdapter,
+    "autogen_multiagent": MultiAgentAutoGenAdapter,
+    "crewai":             CrewAIAdapter,
+    "baseline_empty":     EmptyBaselineAdapter,
+    "baseline_random":    RandomBaselineAdapter,
 }
 ```
 
-**Timeout safety:** All adapters use daemon threads for task execution. If a task exceeds `config.timeout` seconds, the thread is abandoned (daemon threads don't block process exit) and a `TaskResult` with `error="Task timed out"` is returned. The campaign continues.
+**Timeout safety:** All adapters use daemon threads or a persistent event-loop thread for task execution. LangChain and CrewAI use `threading.Thread(daemon=True)` with `thread.join(timeout=N)`. AutoGen uses a `_LoopThread` with `CancellationToken`-based cancellation. If a task exceeds `config.timeout` seconds, it is cancelled and a `TaskResult` with `error="Task timed out"` is returned. The campaign continues.
 
 ---
 

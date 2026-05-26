@@ -10,6 +10,7 @@ AgenticBench supports three production agent frameworks plus two trivial baselin
 |---|---|---|---|
 | `langchain` | `LangChainAdapter` | LangChain 1.x (LangGraph) | 3.10+ |
 | `autogen` | `AutoGenAdapter` | AutoGen 0.4.x | 3.10+ |
+| `autogen_multiagent` | `MultiAgentAutoGenAdapter` | AutoGen 0.4.x | 3.10+ |
 | `crewai` | `CrewAIAdapter` | CrewAI 1.x | **3.10–3.13 only** |
 | `baseline_empty` | `EmptyBaselineAdapter` | — | 3.10+ |
 | `baseline_random` | `RandomBaselineAdapter` | — | 3.10+ |
@@ -33,7 +34,7 @@ LangChainAdapter.execute_task(task)
                     ├── LLM reasoning step
                     ├── tool call (if needed)
                     ├── tool result
-                    └── ... (up to max_iterations × 4 + 10 recursion steps)
+                    └── ... (up to max_iterations × 6 + 10 recursion steps)
 ```
 
 **Output extraction:** The last AI message with non-empty content is used as the task output.
@@ -88,6 +89,41 @@ When the token fires, AutoGen raises `asyncio.CancelledError`. The handler check
 **Config keys used:** Same as LangChain plus `max_tokens` (default: 4096). The `timeout` value is also applied as the HTTP-level deadline on the `OpenAIChatCompletionClient` (default: 120 s).
 
 **Note on non-standard models:** AutoGen requires model capability info for models not in its built-in registry. AgenticBench injects `_DEFAULT_MODEL_INFO` (function calling enabled, no vision) for all models. The "Resolved model mismatch" `UserWarning` is suppressed globally since it is cosmetic — the fallback model info is already supplied.
+
+---
+
+## AutoGen Multi-Agent (`autogen_multiagent`)
+
+Implements a **Planner + Executor** two-agent pattern using AutoGen 0.4.x. This is the primary multi-agent comparison point for the thesis — it uses the same model, tools, and benchmarks as the single-agent `autogen` adapter, so any performance or energy difference is attributable to multi-agent coordination overhead and role specialisation.
+
+**Agent pattern:** Two `AssistantAgent` instances in a `RoundRobinGroupChat`:
+- **Planner** — decomposes the task into steps, specifies which tools to use, verifies results, and produces the final `[ANSWER]`. Has no direct tool access.
+- **Executor** — follows the planner's instructions, invokes tools, and reports findings. Does not produce a final answer.
+
+**Execution flow:**
+```
+MultiAgentAutoGenAdapter.execute_task(task)
+  └── _LoopThread.run(_execute_task_async, timeout=task_timeout+60)
+        └── RoundRobinGroupChat.run([planner, executor], ...)
+              ├── Planner: analyse task, produce step-by-step plan
+              ├── Executor: execute steps, call tools, report results
+              ├── Planner: verify results, produce [ANSWER] + TERMINATE
+              └── terminates on "TERMINATE" or max_turns
+```
+
+**Output extraction:** Searches Planner messages for `[ANSWER]` tag first, then falls back to the last non-empty message from any source.
+
+**Config keys used:** Same as `autogen`. Use `agent_pattern: autogen_planner_executor` to label results.
+
+**Config files:** `configs/multiagent_gptoss.yaml`, `configs/multiagent_qwen25.yaml`
+
+**Running multi-agent cells:**
+```bash
+python scripts/run_stratified_experiments.py \
+  --include-multiagent \
+  --models gpt-oss qwen2.5:3b \
+  --db-path results/experiments_stratified.db
+```
 
 ---
 

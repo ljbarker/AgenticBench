@@ -2,6 +2,7 @@
 from typing import Dict, Type
 
 from .autogen_adapter import AutoGenAdapter
+from .autogen_multiagent_adapter import MultiAgentAutoGenAdapter
 from .base_adapter import BaseAdapter
 from .baseline_adapter import EmptyBaselineAdapter, RandomBaselineAdapter
 from .crewai_adapter import CrewAIAdapter
@@ -9,6 +10,7 @@ from .langchain_adapter import LangChainAdapter
 
 FRAMEWORK_REGISTRY: Dict[str, Type[BaseAdapter]] = {
     "autogen": AutoGenAdapter,
+    "autogen_multiagent": MultiAgentAutoGenAdapter,
     "crewai": CrewAIAdapter,
     "langchain": LangChainAdapter,
     "baseline_empty": EmptyBaselineAdapter,

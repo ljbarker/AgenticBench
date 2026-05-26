@@ -102,16 +102,18 @@ total_energy_j = cpu_energy_j + gpu_energy_j + ram_energy_j
 
 ## Interpreting `is_estimated`
 
-The `is_estimated` flag is `True` whenever any energy component is estimated rather than hardware-measured.
+The `is_estimated` flag is `True` whenever **any** energy component is estimated rather than hardware-measured.
 
 | Platform | CPU | GPU | RAM | `is_estimated` |
 |---|---|---|---|---|
-| Linux + Intel RAPL | hardware | — | — | False |
-| Windows/macOS + NVIDIA GPU | estimated | hardware | estimated | True |
-| Windows/macOS, no GPU | estimated | — | estimated | True |
-| Linux + NVIDIA GPU (no RAPL) | estimated | hardware | estimated | True |
+| Linux + Intel RAPL | hardware (RAPL) | — | — | False |
+| Windows/macOS + NVIDIA GPU | estimated (psutil×TDP) | **hardware (nvidia-smi)** | estimated | True |
+| Windows/macOS, no GPU | estimated (psutil×TDP) | — | estimated | True |
+| Linux + NVIDIA GPU (no RAPL) | estimated (psutil×TDP) | **hardware (nvidia-smi)** | estimated | True |
 
-**For thesis analysis:** All results in this thesis use `is_estimated=True` because the test machine (Windows, NVIDIA RTX 2060) does not have RAPL access. GPU energy is real (nvidia-smi), CPU and RAM are estimated. Energy values should be interpreted as **relative comparisons** between configurations, not absolute measurements.
+**Important:** `is_estimated = True` does not mean all energy values are guesses. On a system with an NVIDIA GPU, the GPU power draw is a real hardware measurement from nvidia-smi. Only the CPU component is estimated. The flag is conservative — it is set to `True` if any component is estimated.
+
+**For the Windows campaign:** GPU energy is hardware-accurate (nvidia-smi). CPU energy is estimated (psutil × TDP). Since GPU dominates during LLM inference (typically 80–95% utilization), the GPU measurement is the most important component and it is real.
 
 ---
 

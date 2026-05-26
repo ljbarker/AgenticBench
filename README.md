@@ -63,7 +63,8 @@ python scripts/run_stratified_experiments.py --db-path results/experiments_strat
 | Framework | Key | Notes |
 |---|---|---|
 | LangChain 1.x | `langchain` | LangGraph ReAct agent |
-| AutoGen 0.4.x | `autogen` | AssistantAgent + RoundRobinGroupChat |
+| AutoGen 0.4.x | `autogen` | Single-agent AssistantAgent |
+| AutoGen 0.4.x | `autogen_multiagent` | Two-agent Planner + Executor |
 | CrewAI 1.x | `crewai` | Single-agent crew (requires Python < 3.14) |
 | Empty baseline | `baseline_empty` | Always returns empty string |
 | Random baseline | `baseline_random` | Returns random plausible answer |
@@ -111,6 +112,7 @@ AgenticBench/
 │   ├── base_adapter.py         # BaseAdapter ABC
 │   ├── langchain_adapter.py
 │   ├── autogen_adapter.py
+│   ├── autogen_multiagent_adapter.py  # Planner + Executor two-agent
 │   ├── crewai_adapter.py
 │   └── baseline_adapter.py
 ├── utils/

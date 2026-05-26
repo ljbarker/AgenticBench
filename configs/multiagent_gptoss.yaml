@@ -1,0 +1,29 @@
+# Multi-agent experiment config — gpt-oss + AutoGen Planner+Executor
+#
+# Timeout rationale: multi-agent requires more time than single-agent because
+# two agents alternate turns, each making a separate LLM call.
+# Single-agent gpt-oss uses timeout: 180s.
+# Multi-agent adds at least one extra round-trip (Planner → Executor → Planner),
+# so 300s gives comfortable headroom for the coordination overhead.
+framework: autogen_multiagent
+model: gpt-oss
+agent_pattern: autogen_planner_executor
+temperature: 0.0
+max_iterations: 12
+max_tokens: 4096
+timeout: 300
+num_trials: 3
+energy_backend: psutil
+random_seed: 42
+task_limit: 20
+task_shuffle: true
+
+api_key: YOUR_API_KEY_HERE
+api_base: https://ellm.nrp-nautilus.io/v1
+
+tools:
+  - wikipedia_search
+  - wikipedia_lookup
+  - python_calculator
+
+benchmark_options: {}

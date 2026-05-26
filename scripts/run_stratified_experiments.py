@@ -59,6 +59,10 @@ ALL_BENCHMARKS = ["math", "gsm8k", "humaneval", "mbpp", "hotpotqa", "2wikimultih
 BASELINE_FRAMEWORKS = ["baseline_empty", "baseline_random"]
 BASELINE_MODELS     = {"baseline_empty": "trivial_empty", "baseline_random": "trivial_random"}
 
+# Multi-agent framework keys — run separately from the main 3-framework matrix
+# so they can be added to an existing campaign without disrupting completed cells.
+MULTIAGENT_FRAMEWORKS = ["autogen_multiagent"]
+
 # ---------------------------------------------------------------------------
 # Config map: (model, framework) -> config file path
 #
@@ -73,6 +77,7 @@ CONFIG_MAP: dict[tuple[str, str], str] = {
     ("qwen2.5:3b", "langchain"): "configs/macos_qwen25_langchain.yaml",
     ("qwen2.5:3b", "autogen"):   "configs/macos_qwen25_autogen.yaml",
     ("qwen2.5:3b", "crewai"):    "configs/macos_qwen25_crewai.yaml",
+    ("qwen2.5:3b", "autogen_multiagent"): "configs/multiagent_qwen25.yaml",
     # --- Local: llama3.2:3b ---
     ("llama3.2:3b", "langchain"): "configs/macos_llama32_langchain.yaml",
     ("llama3.2:3b", "autogen"):   "configs/macos_llama32_autogen.yaml",
@@ -81,10 +86,12 @@ CONFIG_MAP: dict[tuple[str, str], str] = {
     ("gpt-oss", "langchain"): "configs/macos_gptoss_langchain.yaml",
     ("gpt-oss", "autogen"):   "configs/macos_gptoss_autogen.yaml",
     ("gpt-oss", "crewai"):    "configs/macos_gptoss_crewai.yaml",
+    ("gpt-oss", "autogen_multiagent"): "configs/multiagent_gptoss.yaml",
     # --- API: qwen3 ---
     ("qwen3", "langchain"): "configs/macos_qwen3_langchain.yaml",
     ("qwen3", "autogen"):   "configs/macos_qwen3_autogen.yaml",
     ("qwen3", "crewai"):    "configs/macos_qwen3_crewai.yaml",
+    ("qwen3", "autogen_multiagent"): "configs/multiagent_qwen3.yaml",
     # --- Baselines ---
     ("trivial_empty",  "baseline_empty"):  "configs/thesis_baseline_empty.yaml",
     ("trivial_random", "baseline_random"): "configs/thesis_baseline_random.yaml",
@@ -95,9 +102,13 @@ CONFIG_MAP: dict[tuple[str, str], str] = {
 # Local:   20 x 1 x 120s + 120s  =  2,520s (~42 min)
 # API:     20 x 3 x 900s + 120s  = 54,120s (~15 h, covers qwen3 worst case)
 # Baseline: 20 x 1 x 10s + 60s  =    260s
-_TIMEOUT_LOCAL    = 20 * 1 * 120 + 120    #  2520 s
-_TIMEOUT_API      = 20 * 3 * 900 + 120    # 54120 s
-_TIMEOUT_BASELINE = 20 * 1 * 10  + 60     #   260 s
+_TIMEOUT_LOCAL    = 20 * 1 * 120  + 120    #  2520 s
+_TIMEOUT_API      = 20 * 3 * 900  + 120    # 54120 s
+_TIMEOUT_BASELINE = 20 * 1 * 10   + 60     #   260 s
+# Multi-agent: per-task timeout is higher (300s for gpt-oss, 1200s for qwen3)
+# Use the qwen3 ceiling as the subprocess timeout for all multi-agent API cells.
+_TIMEOUT_MULTIAGENT_API   = 20 * 3 * 1200 + 120   # 72120 s (~20 h)
+_TIMEOUT_MULTIAGENT_LOCAL = 20 * 1 * 300  + 120   #  6120 s (~1.7 h)
 
 TIMEOUT_MAP: dict[tuple[str, str], int] = {}
 for _m in LOCAL_MODELS:
@@ -106,6 +117,11 @@ for _m in LOCAL_MODELS:
 for _m in API_MODELS:
     for _f in ALL_FRAMEWORKS:
         TIMEOUT_MAP[(_m, _f)] = _TIMEOUT_API
+# Multi-agent overrides
+for _m in API_MODELS:
+    TIMEOUT_MAP[(_m, "autogen_multiagent")] = _TIMEOUT_MULTIAGENT_API
+for _m in LOCAL_MODELS:
+    TIMEOUT_MAP[(_m, "autogen_multiagent")] = _TIMEOUT_MULTIAGENT_LOCAL
 TIMEOUT_MAP[("trivial_empty",  "baseline_empty")]  = _TIMEOUT_BASELINE
 TIMEOUT_MAP[("trivial_random", "baseline_random")] = _TIMEOUT_BASELINE
 
@@ -137,18 +153,29 @@ def build_run_list(
     frameworks: list[str],
     benchmarks: list[str],
     include_baselines: bool,
+    include_multiagent: bool = False,
 ) -> list[tuple[str, str, str]]:
-    """Build the ordered list of (model, framework, benchmark) to run.
-
-    Ordering: rotate benchmarks within each model x framework block so that
-    energy measurements are spread across the session.
-    """
+    """Build the ordered list of (model, framework, benchmark) to run."""
     runs: list[tuple[str, str, str]] = []
 
     # Main matrix: benchmark-first rotation
     for bench in benchmarks:
         for model in models:
             for fw in frameworks:
+                if (model, fw, bench) not in completed and (model, fw) in CONFIG_MAP:
+                    runs.append((model, fw, bench))
+
+    # Multi-agent cells (only API models — local 3B models struggle with coordination)
+    if include_multiagent:
+        for bench in benchmarks:
+            for model in API_MODELS:
+                fw = "autogen_multiagent"
+                if (model, fw, bench) not in completed and (model, fw) in CONFIG_MAP:
+                    runs.append((model, fw, bench))
+        # Also include local models that have a multi-agent config
+        for bench in benchmarks:
+            for model in LOCAL_MODELS:
+                fw = "autogen_multiagent"
                 if (model, fw, bench) not in completed and (model, fw) in CONFIG_MAP:
                     runs.append((model, fw, bench))
 
@@ -262,6 +289,11 @@ def main() -> None:
         action="store_true",
         help="Skip baseline_empty and baseline_random experiments",
     )
+    parser.add_argument(
+        "--include-multiagent",
+        action="store_true",
+        help="Include multi-agent (autogen_multiagent Planner+Executor) cells",
+    )
     args = parser.parse_args()
 
     # Validate selections
@@ -282,17 +314,20 @@ def main() -> None:
         frameworks=args.frameworks,
         benchmarks=args.benchmarks,
         include_baselines=not args.skip_baselines,
+        include_multiagent=args.include_multiagent,
     )
 
     # Summary header
     n_main  = len(args.models) * len(args.frameworks) * len(args.benchmarks)
     n_base  = 0 if args.skip_baselines else len(BASELINE_MODELS) * len(args.benchmarks)
-    n_total = n_main + n_base
+    n_multi = len(API_MODELS) * len(args.benchmarks) if args.include_multiagent else 0
+    n_total = n_main + n_base + n_multi
     print(f"\nStratified experiment matrix")
     print(f"  Models      : {args.models}")
     print(f"  Frameworks  : {args.frameworks}")
     print(f"  Benchmarks  : {args.benchmarks}")
-    print(f"  Total cells : {n_total}  ({n_main} main + {n_base} baselines)")
+    print(f"  Total cells : {n_total}  ({n_main} main + {n_base} baselines"
+          + (f" + {n_multi} multi-agent" if n_multi else "") + ")")
     print(f"  Completed   : {len(completed)}")
     print(f"  To run      : {len(runs)}")
 

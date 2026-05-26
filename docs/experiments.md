@@ -96,6 +96,7 @@ Cell 14: qwen2.5:3b × autogen   × gsm8k
 | `--frameworks` | all | Restrict to specific frameworks |
 | `--benchmarks` | all | Restrict to specific benchmarks |
 | `--skip-baselines` | false | Skip baseline_empty and baseline_random cells |
+| `--include-multiagent` | false | Include multi-agent (autogen_multiagent Planner+Executor) cells |
 
 ### Examples
 
@@ -134,8 +135,8 @@ If a subprocess exceeds its timeout, it is killed and the cell is marked as fail
 python scripts/run_stratified_experiments.py --dry-run --db-path results/experiments_stratified.db
 
 # Tail the live log
-Get-Content results\stratified_campaign.log -Tail 20   # Windows
-tail -f results/stratified_campaign.log                # Linux/macOS
+Get-Content results\multiagent_campaign.log -Tail 20   # Windows
+tail -f results/multiagent_campaign.log                # Linux/macOS
 
 # List all completed experiments
 python scripts/_list_experiments.py
@@ -143,35 +144,12 @@ python scripts/_list_experiments.py
 # Inspect the most recent experiment
 python scripts/_inspect_results.py
 
-# Inspect timed-out HotpotQA tasks (latency, tool calls, trace)
-python scripts/_inspect_hotpotqa_timeouts.py
-
-# Find task IDs that repeatedly time out and show their problem text
-python scripts/_find_timeout_tasks.py
-
-# Full campaign health report (see below)
+# Full campaign health report
 python scripts/_campaign_analysis.py
 
 # Extract all experiment results as a formatted table (for thesis analysis)
 python scripts/_extract_results.py
 ```
-
-### Find timeout tasks
-
-`scripts/_find_timeout_tasks.py` identifies the specific task IDs that repeatedly time out in `qwen3 × autogen` experiments and prints the corresponding problem text from the MATH dataset. Run it from the `AgenticBench/` directory:
-
-```bash
-python scripts/_find_timeout_tasks.py
-```
-
-The script produces two sections:
-
-| Section | What it shows |
-|---|---|
-| **Tasks that timed out** | Task IDs ranked by timeout count, with benchmark name and average latency |
-| **Problems for timed-out tasks** | The full problem text (first 200 chars) and difficulty level for each task ID found in `data/math/math_test.jsonl` |
-
-This is useful for diagnosing whether timeouts cluster around a particular difficulty level or problem type (e.g., long chain-of-thought problems that cause the model to exceed the per-task timeout).
 
 ---
 

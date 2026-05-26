@@ -1,0 +1,28 @@
+# Multi-agent experiment config — qwen3 + AutoGen Planner+Executor
+#
+# Timeout rationale: qwen3 single-agent uses timeout: 900s due to extended CoT.
+# Multi-agent adds coordination overhead on top of that, so 1200s (20 min)
+# per task is the ceiling. Tasks that genuinely need more than 20 min are
+# accepted as timeouts (score=0) — consistent with the single-agent treatment.
+framework: autogen_multiagent
+model: qwen3
+agent_pattern: autogen_planner_executor
+temperature: 0.0
+max_iterations: 12
+max_tokens: 32768
+timeout: 1200
+num_trials: 3
+energy_backend: psutil
+random_seed: 42
+task_limit: 20
+task_shuffle: true
+
+api_key: YOUR_API_KEY_HERE
+api_base: https://ellm.nrp-nautilus.io/v1
+
+tools:
+  - wikipedia_search
+  - wikipedia_lookup
+  - python_calculator
+
+benchmark_options: {}
