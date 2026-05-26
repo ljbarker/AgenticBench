@@ -7,6 +7,7 @@ with a legacy fallback for older LangChain 0.x installs that still expose
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any, Dict, List
 
@@ -148,8 +149,6 @@ class LangChainAdapter(BaseAdapter):
 
     def _execute_graph(self, task: BenchmarkTask) -> TaskResult:
         """Execute using the LangChain 1.x LangGraph-based agent."""
-        import concurrent.futures
-        import threading
         start_time = time.time()
         timeout = self._config.get("timeout", 120)
 
@@ -160,7 +159,7 @@ class LangChainAdapter(BaseAdapter):
             try:
                 r = self.agent.invoke(
                     {"messages": [{"role": "user", "content": task.prompt}]},
-                    config={"recursion_limit": self._config.get("max_iterations", 10) * 4 + 10},
+                    config={"recursion_limit": self._config.get("max_iterations", 10) * 6 + 10},
                 )
                 result_holder.append(r)
             except Exception as exc:

@@ -63,12 +63,14 @@ pip install --upgrade pip
 pip install -e .
 ```
 
-This installs all required packages (LangChain, AutoGen, CrewAI, datasets, perun, etc.) and registers the `agenticbench-run` and `agenticbench-analyze` CLI entry points.
+This installs all required packages (LangChain, AutoGen, CrewAI, litellm, datasets, perun, etc.) and registers the `agenticbench-run` and `agenticbench-analyze` CLI entry points.
+
+> **Note:** `litellm` is required for CrewAI to communicate with Ollama and other custom/OpenAI-compatible endpoints. It is included in `requirements.txt` and installed automatically via `pip install -e .`.
 
 To verify the install:
 
 ```bash
-python -c "import crewai, langchain, autogen_agentchat; print('All frameworks OK')"
+python -c "import crewai, langchain, autogen_agentchat, litellm; print('All frameworks OK')"
 ```
 
 ---
@@ -202,6 +204,7 @@ Experiment Summary
 | Problem | Fix |
 |---|---|
 | `crewai` install fails | You are on Python 3.14+. Rebuild venv with `py -3.12 -m venv .venv` |
+| `ModuleNotFoundError: litellm` | Run `pip install litellm` or reinstall with `pip install -e .` |
 | `ModuleNotFoundError: agenticbench` | Run `pip install -e .` from the project root |
 | `OPENAI_API_KEY not set` | Create a `.env` file with `OPENAI_API_KEY=your_key` |
 | Ollama connection refused | Run `ollama serve` in a separate terminal |

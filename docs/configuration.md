@@ -195,4 +195,4 @@ All configs live in `configs/`. Naming convention:
 | `thesis_*` | Used by the legacy thesis runner |
 | `example_config.yaml` | Annotated reference config |
 
-The stratified campaign uses the `macos_*` configs exclusively. The `thesis_*` configs are kept for backward compatibility with `run_thesis_experiments.py`.
+The stratified campaign uses the `macos_*` configs exclusively. The `thesis_*` configs are kept for backward compatibility with `run_stratified_experiments.py`.

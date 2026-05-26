@@ -1,13 +1,15 @@
 # macOS experiment config — qwen3 + AutoGen (API)
-# max_tokens: 8192 — qwen3 uses extended chain-of-thought; needs more tokens than gpt-oss
-# timeout: 300 — generous wall-clock limit per task
+# qwen3 is a reasoning model that uses extended chain-of-thought.
+# It generates 1,000-16,000+ thinking tokens per problem regardless of difficulty.
+# max_tokens: 32768 — enough for the thinking phase + answer on hard problems
+# timeout: 900 — 15 min ceiling; empirically Level 1 tasks take 86-383s
 framework: autogen
 model: qwen3
 agent_pattern: autogen_react
 temperature: 0.0
 max_iterations: 12
-max_tokens: 8192
-timeout: 300
+max_tokens: 32768
+timeout: 900
 num_trials: 3
 energy_backend: psutil
 random_seed: 42

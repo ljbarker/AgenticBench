@@ -25,6 +25,12 @@ logger = logging.getLogger(__name__)
 import os as _os
 _os.environ.setdefault("CREWAI_TRACING_ENABLED", "false")
 
+# Suppress litellm's startup warnings about optional AWS/SageMaker dependencies.
+# These fire because litellm tries to pre-load boto3/botocore response shapes at
+# import time. We don't use AWS backends; the warnings are noise.
+# LITELLM_LOG=ERROR suppresses INFO/WARNING-level startup messages globally.
+_os.environ.setdefault("LITELLM_LOG", "ERROR")
+
 # Guard all crewai imports so a missing install gives a clear error message.
 try:
     import crewai  # noqa: F401 — presence check only

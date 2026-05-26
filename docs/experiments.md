@@ -143,9 +143,37 @@ python scripts/_list_experiments.py
 # Inspect the most recent experiment
 python scripts/_inspect_results.py
 
+# Inspect timed-out HotpotQA tasks (latency, tool calls, trace)
+python scripts/_inspect_hotpotqa_timeouts.py
+
+# Find task IDs that repeatedly time out and show their problem text
+python scripts/_find_timeout_tasks.py
+
 # Full campaign health report (see below)
 python scripts/_campaign_analysis.py
+
+# Extract all experiment results as a formatted table (for thesis analysis)
+python scripts/_extract_results.py
 ```
+
+### Find timeout tasks
+
+`scripts/_find_timeout_tasks.py` identifies the specific task IDs that repeatedly time out in `qwen3 × autogen` experiments and prints the corresponding problem text from the MATH dataset. Run it from the `AgenticBench/` directory:
+
+```bash
+python scripts/_find_timeout_tasks.py
+```
+
+The script produces two sections:
+
+| Section | What it shows |
+|---|---|
+| **Tasks that timed out** | Task IDs ranked by timeout count, with benchmark name and average latency |
+| **Problems for timed-out tasks** | The full problem text (first 200 chars) and difficulty level for each task ID found in `data/math/math_test.jsonl` |
+
+This is useful for diagnosing whether timeouts cluster around a particular difficulty level or problem type (e.g., long chain-of-thought problems that cause the model to exceed the per-task timeout).
+
+---
 
 ### Campaign analysis report
 
@@ -175,6 +203,34 @@ sqlite3 results/experiments_stratified.db \
   "DELETE FROM experiments WHERE experiment_id = 'math_autogen_qwen2.5:3b_20260519_120000';"
 python scripts/run_stratified_experiments.py --models qwen2.5:3b --frameworks autogen --benchmarks math
 ```
+
+---
+
+### Extract results table
+
+`scripts/_extract_results.py` reads `results/experiments_stratified.db` and prints a flat results table plus a timeout breakdown — useful for pulling numbers into thesis analysis. Run it from the `AgenticBench/` directory:
+
+```bash
+python scripts/_extract_results.py
+```
+
+The script produces two sections:
+
+| Section | What it shows |
+|---|---|
+| **Results table** | One row per experiment: model, framework, benchmark, avg score ± std, total energy (J) ± std, avg latency, avg tokens/task, avg tool calls/task, and performance-energy ratio |
+| **Timeout analysis** | Only experiments with at least one timeout; shows timeout count and percentage out of total tasks |
+
+The columns map directly to the `benchmark_metrics` table (joined with `experiments`):
+
+| Column | Source field |
+|---|---|
+| Score / Std | `avg_score`, `score_std` |
+| Energy(J) / EStd | `total_energy_j`, `energy_std_j` |
+| Lat(s) | `avg_latency` |
+| Tokens | `avg_tokens_per_task` |
+| Tools | `avg_tool_calls_per_task` |
+| PER | `performance_energy_ratio` |
 
 ---
 

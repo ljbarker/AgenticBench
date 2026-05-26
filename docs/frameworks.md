@@ -51,26 +51,41 @@ LangChainAdapter.execute_task(task)
 
 ## AutoGen (`autogen`)
 
-Uses AutoGen 0.4.x (`autogen-agentchat` + `autogen-ext`). The API is async-first; AgenticBench bridges to the synchronous runner via `asyncio.run()`.
+Uses AutoGen 0.4.x (`autogen-agentchat` + `autogen-ext`). The API is async-first; AgenticBench bridges to the synchronous runner via a **persistent event-loop thread**.
 
 **Agent pattern:** `AssistantAgent` in a `RoundRobinGroupChat` with termination on `TERMINATE` keyword or `MaxMessageTermination`.
+
+**Async/sync bridge — persistent loop thread:**
+AutoGen's `OpenAIChatCompletionClient` wraps an `httpx.AsyncClient` whose connection pool is bound to the event loop that is running when the first HTTP request is made. The naive approach of calling `asyncio.run()` once per task creates a new event loop each time and closes it afterwards; on the second task the httpx pool is still bound to the first (now-closed) loop and hangs indefinitely.
+
+The fix is a `_LoopThread` — a daemon thread that owns a single `asyncio` event loop for the entire lifetime of the adapter. Every coroutine is dispatched to that thread via `asyncio.run_coroutine_threadsafe`, and the synchronous caller blocks on the resulting `concurrent.futures.Future` with a wall-clock timeout. Because the loop is never closed between tasks, the httpx connection pool remains valid throughout.
+
+**Adapter lifecycle:**
+- `initialize_agent()` — starts the `_LoopThread`, then creates the `OpenAIChatCompletionClient` *inside* the loop (so httpx binds to it), then builds the `AssistantAgent`.
+- `execute_task()` — posts `_execute_task_async` to the loop thread with a `timeout + 10 s` outer deadline; handles `TimeoutError` gracefully.
+- `reset()` — rebuilds the `AssistantAgent` (clears accumulated message history) while reusing the existing client and loop thread.
+- `teardown()` — calls `client.aclose()` inside the loop for a clean httpx drain, then stops the loop thread.
 
 **Execution flow:**
 ```
 AutoGenAdapter.execute_task(task)
-  └── asyncio.run(_execute_task_async)
-        └── asyncio.wait_for(RoundRobinGroupChat.run(...), timeout=task_timeout)
+  └── _LoopThread.run(_execute_task_async, timeout=task_timeout+10)
+        └── RoundRobinGroupChat.run(..., cancellation_token=cancel_token)
               ├── AssistantAgent (LLM + tools)
-              └── terminates on "TERMINATE", max_turns, or timeout
+              └── terminates on "TERMINATE", max_turns, or CancellationToken
 ```
 
-**Output extraction:** Searches all assistant messages for `[ANSWER]` tag first, then falls back to the last assistant message with `TERMINATE` stripped.
+**Output extraction:** Searches all assistant messages for `[ANSWER]` tag first, then falls back to the last non-empty assistant message with `TERMINATE` stripped.
 
-**Timeout and cancellation handling:** Each task is wrapped in `asyncio.wait_for` using the `timeout` config value (default: 120 s). A `TimeoutError` or `asyncio.TimeoutError` returns a graceful `TaskResult` with `success=False` and an `error` field describing the timeout. `asyncio.CancelledError` is handled the same way. Both are logged at `WARNING` level rather than `ERROR` since they are expected for hard problems.
+**Timeout and cancellation handling:** Two timeout layers exist:
 
-**Client teardown:** `teardown()` calls `_close_client_sync()` to explicitly run `aclose()` on the underlying httpx `AsyncClient` before dropping the reference. This prevents `RuntimeError: Event loop is closed` from the GC's `__del__` path.
+1. **HTTP-level** — `OpenAIChatCompletionClient` is constructed with `timeout=task_timeout` so the underlying `httpx` connection is closed at the SDK level before the model response can hold the connection open past the task budget.
+2. **Token-level** — A `CancellationToken` is passed to `RoundRobinGroupChat.run()`. A `loop.call_later(task_timeout, cancel_token.cancel)` timer fires after the deadline and propagates cancellation through AutoGen's own runtime. This avoids the `asyncio.wait_for` approach, which injected a raw `CancelledError` into the middle of the runtime's `_process_publish` coroutine and caused `task_done()` to be called twice, corrupting the internal queue.
+3. **Thread-level** — `concurrent.futures.Future.result(timeout=task_timeout+10)` as a final safety net on the synchronous side.
 
-**Config keys used:** Same as LangChain plus `max_tokens` (default: 4096).
+When the token fires, AutoGen raises `asyncio.CancelledError`. The handler checks elapsed time: if it is within one second of the deadline the result is logged as a timeout; otherwise it is logged as a cancellation. Both paths return a graceful `TaskResult` with `success=False` and a descriptive `error` field.
+
+**Config keys used:** Same as LangChain plus `max_tokens` (default: 4096). The `timeout` value is also applied as the HTTP-level deadline on the `OpenAIChatCompletionClient` (default: 120 s).
 
 **Note on non-standard models:** AutoGen requires model capability info for models not in its built-in registry. AgenticBench injects `_DEFAULT_MODEL_INFO` (function calling enabled, no vision) for all models. The "Resolved model mismatch" `UserWarning` is suppressed globally since it is cosmetic — the fallback model info is already supplied.
 
@@ -95,7 +110,7 @@ CrewAIAdapter.execute_task(task)
 
 **LiteLLM routing:** CrewAI uses LiteLLM under the hood. For OpenAI-compatible endpoints (Ollama, NRP), the model name is prefixed with `openai/` (e.g. `openai/qwen2.5:3b`). Standard OpenAI model names are passed as-is.
 
-**Tracing disabled:** `CREWAI_TRACING_ENABLED=false` is set at import time to prevent interactive prompts during automated runs.
+**LiteLLM startup noise suppressed:** `LITELLM_LOG=ERROR` is set at import time. LiteLLM attempts to pre-load optional AWS/SageMaker response shapes at startup and emits INFO/WARNING messages about missing `boto3`/`botocore` dependencies. Since AgenticBench does not use AWS backends, these messages are noise; setting the log level to `ERROR` silences them without hiding genuine errors.
 
 **Config keys used:** Same as LangChain.
 

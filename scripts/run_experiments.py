@@ -1,8 +1,11 @@
 """Main script to run benchmark experiments."""
 import warnings
 import gc
-# Suppress known harmless third-party warnings before any imports
-warnings.filterwarnings("ignore")  # suppress all during imports
+# Suppress known harmless third-party deprecation warnings that fire at import
+# time from langgraph, autogen, and openai. We reset this after imports so that
+# genuine warnings from our own code are still visible.
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+warnings.filterwarnings("ignore", category=PendingDeprecationWarning)
 import argparse
 from pathlib import Path
 

@@ -64,7 +64,8 @@ BASELINE_MODELS     = {"baseline_empty": "trivial_empty", "baseline_random": "tr
 #
 # All configs use psutil energy backend (cross-platform).
 # Local models: num_trials=1, timeout=120s
-# API models:   num_trials=3, timeout=120s (qwen3: 300s)
+# API models:   num_trials=3, timeout=180-300s (qwen3 uses 300s for extended CoT)
+# Baselines:    num_trials=1, timeout=10s
 # ---------------------------------------------------------------------------
 
 CONFIG_MAP: dict[tuple[str, str], str] = {
@@ -91,12 +92,12 @@ CONFIG_MAP: dict[tuple[str, str], str] = {
 
 # Per-experiment wall-clock timeout passed to subprocess.run().
 # Formula: task_limit x num_trials x per_task_timeout + overhead
-# Local:   20 x 1 x 120s + 120s = 2520s  (~42 min, generous)
-# API:     20 x 3 x 300s + 120s = 18120s (~5 h, covers qwen3 worst case)
-# Baseline: 20 x 1 x 10s + 60s  = 260s
-_TIMEOUT_LOCAL    = 20 * 1 * 120 + 120    # 2520 s
-_TIMEOUT_API      = 20 * 3 * 300 + 120    # 18120 s
-_TIMEOUT_BASELINE = 20 * 1 * 10  + 60     # 260 s
+# Local:   20 x 1 x 120s + 120s  =  2,520s (~42 min)
+# API:     20 x 3 x 900s + 120s  = 54,120s (~15 h, covers qwen3 worst case)
+# Baseline: 20 x 1 x 10s + 60s  =    260s
+_TIMEOUT_LOCAL    = 20 * 1 * 120 + 120    #  2520 s
+_TIMEOUT_API      = 20 * 3 * 900 + 120    # 54120 s
+_TIMEOUT_BASELINE = 20 * 1 * 10  + 60     #   260 s
 
 TIMEOUT_MAP: dict[tuple[str, str], int] = {}
 for _m in LOCAL_MODELS:
