@@ -47,8 +47,7 @@ spec:
             kill $OLLAMA_PID
         env:
         - name: OLLAMA_MODELS
-          value: /models
-        volumeMounts:
+          value: /models        volumeMounts:
         - name: model-cache
           mountPath: /models
         - name: results-pvc

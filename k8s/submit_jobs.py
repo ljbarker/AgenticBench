@@ -125,7 +125,7 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
                     set -e
                     echo "=== {model} / {framework} / {benchmark} on $(hostname) ==="
                     apt-get update -qq && apt-get install -y -qq git 2>/dev/null
-                    git clone --depth 1 https://github.com/ljbarker/AgenticBench.git /app
+                    git clone --depth 1 https://${{GITHUB_PAT}}@github.com/ljbarker/AgenticBench.git /app
                     cd /app
                     pip install --quiet -e .
                     pip install --quiet "crewai>=1.0.0" litellm
@@ -144,6 +144,11 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
                     secretKeyRef:
                       name: agenticbench-api-key
                       key: OPENAI_API_KEY
+                - name: GITHUB_PAT
+                  valueFrom:
+                    secretKeyRef:
+                      name: github-pat
+                      key: token
                 volumeMounts:
                 - name: results-pvc
                   mountPath: /results
