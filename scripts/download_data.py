@@ -13,7 +13,7 @@ data/math/math_test.jsonl
 
 data/humaneval/humaneval_test.jsonl
     JSONL. Each item: {task_id, prompt, entry_point, test}
-    Source: openai_humaneval, test split
+    Source: openai/openai_humaneval, test split
 """
 from __future__ import annotations
 
@@ -123,9 +123,9 @@ def download_math(data_root: Path) -> None:
 
 def download_humaneval(data_root: Path) -> None:
     print("=== HumanEval ===")
-    print("Loading openai_humaneval (test split) from HuggingFace …")
+    print("Loading openai/openai_humaneval (test split) from HuggingFace …")
 
-    dataset = load_dataset("openai_humaneval", split="test")
+    dataset = load_dataset("openai/openai_humaneval", split="test")
 
     out_dir = data_root / "humaneval"
     _mkdir(out_dir)
@@ -155,9 +155,9 @@ def download_humaneval(data_root: Path) -> None:
 
 def download_gsm8k(data_root: Path) -> None:
     print("=== GSM8K ===")
-    print("Loading gsm8k (main config, test split) from HuggingFace …")
+    print("Loading openai/gsm8k (main config, test split) from HuggingFace …")
 
-    dataset = load_dataset("gsm8k", "main", split="test")
+    dataset = load_dataset("openai/gsm8k", "main", split="test")
 
     out_dir = data_root / "gsm8k"
     _mkdir(out_dir)
