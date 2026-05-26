@@ -148,16 +148,19 @@ def make_config_patch_script(
 
         path = Path("{config}")
         data = yaml.safe_load(path.read_text()) or {{}}
+        task_limit_override = {task_limit_literal}
+        num_trials_override = {num_trials_literal}
+        timeout_override = {timeout_literal}
 
         if {gpu_local_literal}:
             data["api_base"] = "http://localhost:11434/v1"
             data["energy_backend"] = "rapl"
-        if {task_limit_literal} is not None:
-            data["task_limit"] = {task_limit_literal}
-        if {num_trials_literal} is not None:
-            data["num_trials"] = {num_trials_literal}
-        if {timeout_literal} is not None:
-            data["timeout"] = {timeout_literal}
+        if task_limit_override is not None:
+            data["task_limit"] = task_limit_override
+        if num_trials_override is not None:
+            data["num_trials"] = num_trials_override
+        if timeout_override is not None:
+            data["timeout"] = timeout_override
 
         path.write_text(yaml.safe_dump(data, sort_keys=False))
         print("Runtime config:", {{

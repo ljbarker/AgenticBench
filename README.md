@@ -110,7 +110,7 @@ python k8s/submit_jobs.py --model-set api
 python k8s/submit_jobs.py --model-set all --include-multiagent --benchmarks math gsm8k
 ```
 
-The older shared `ollama-service` path remains available with `--local-mode service`, but its per-cell rows exclude the service GPU and should be treated as throughput/correctness evidence rather than local-model energy evidence. Runtime overrides (`--task-limit`, `--num-trials`, `--timeout`) are useful for short smoke runs before committing GPU time to the full campaign.
+The older shared `ollama-service` path remains available with `--local-mode service`, but its per-cell rows exclude the service GPU and should be treated as throughput/correctness evidence rather than local-model energy evidence. Runtime overrides (`--task-limit`, `--num-trials`, `--timeout`) are useful for short smoke runs before committing GPU time to the full campaign; each Job prints the effective cloned config before execution.
 
 ---
 

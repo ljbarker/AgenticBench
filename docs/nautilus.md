@@ -562,6 +562,7 @@ Each submitted GPU-local job:
 - Requests one GPU (`nvidia.com/gpu: "1"`), 16-24 Gi RAM, and 30-45 Gi ephemeral storage depending on model size
 - Uses a per-job `emptyDir` model cache so multiple GPU Jobs do not fight over a `ReadWriteOnce` model PVC
 - Rewrites the cloned config to use `api_base: http://localhost:11434/v1`; runtime override flags are applied to the cloned config only
+- Prints the effective runtime config before execution, which is useful for confirming smoke-test overrides in pod logs
 - Writes results to `/results/experiments_nautilus_gpu.db`
 - Allows the profiler to capture RAPL CPU package energy plus `nvidia-smi` GPU power when both are available; if the node/container does not expose RAPL powercap, the row records `psutil+nvidia-smi` and keeps `is_estimated=True`
 
