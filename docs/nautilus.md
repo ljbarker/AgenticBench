@@ -491,7 +491,7 @@ python k8s/submit_jobs.py --delete
 Each submitted job:
 
 - Clones the repo from GitHub at runtime (`python:3.12-slim` base image)
-- Installs dependencies including `crewai` and `litellm`
+- Installs all dependencies from `requirements.txt`, then installs the package in editable mode (`pip install -e .`), then installs `crewai` and `litellm`
 - Runs `scripts/run_experiments.py` for its assigned cell
 - Writes results to `/results/experiments_nautilus.db` on the shared PVC
 - Writes a per-job log to `/results/logs/<job-name>.log`

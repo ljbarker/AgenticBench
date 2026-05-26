@@ -25,6 +25,7 @@ spec:
             apt-get update -qq && apt-get install -y -qq git 2>/dev/null
             git clone --depth 1 https://${GITHUB_PAT}@github.com/ljbarker/AgenticBench.git /app
             cd /app
+            pip install --quiet -r requirements.txt
             pip install --quiet datasets huggingface_hub
             mkdir -p /results/data /results/logs
             python scripts/download_data.py

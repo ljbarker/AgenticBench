@@ -127,6 +127,7 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
                     apt-get update -qq && apt-get install -y -qq git 2>/dev/null
                     git clone --depth 1 https://${{GITHUB_PAT}}@github.com/ljbarker/AgenticBench.git /app
                     cd /app
+                    pip install --quiet -r requirements.txt
                     pip install --quiet -e .
                     pip install --quiet "crewai>=1.0.0" litellm
                     mkdir -p /results/logs
