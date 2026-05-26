@@ -1,0 +1,16 @@
+framework: crewai
+model: llama3.2:3b
+agent_pattern: crewai_single
+temperature: 0.0
+max_iterations: 6
+max_tokens: 4096
+timeout: 180
+num_trials: 3
+energy_backend: rapl
+random_seed: 42
+task_limit: 20
+task_shuffle: true
+api_key: ollama
+api_base: http://ollama-service:11434/v1
+tools: [wikipedia_search, wikipedia_lookup, python_calculator]
+benchmark_options: {}

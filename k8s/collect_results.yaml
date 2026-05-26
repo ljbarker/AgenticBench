@@ -1,0 +1,29 @@
+# One-time pod to copy results from the PVC back to local machine.
+# Run: kubectl apply -f k8s/collect-results.yaml
+# Then: kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus.db results/experiments_nautilus.db
+# Then: kubectl delete pod agenticbench-collector -n cal-poly-kurfess-ljbarker
+apiVersion: v1
+kind: Pod
+metadata:
+  name: agenticbench-collector
+  namespace: cal-poly-kurfess-ljbarker
+spec:
+  containers:
+  - name: collector
+    image: busybox
+    command: ["sh", "-c", "echo 'Ready to copy results. Run: kubectl cp cal-poly-kurfess-ljbarker/agenticbench-collector:/results/experiments_nautilus.db results/experiments_nautilus.db' && sleep 3600"]
+    volumeMounts:
+    - name: results-pvc
+      mountPath: /results
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "100m"
+      limits:
+        memory: "256Mi"
+        cpu: "200m"
+  volumes:
+  - name: results-pvc
+    persistentVolumeClaim:
+      claimName: agenticbench-results
+  restartPolicy: Never

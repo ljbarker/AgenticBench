@@ -1,0 +1,85 @@
+# AgenticBench experiment job template.
+# Parameterised by: JOB_NAME, MODEL, FRAMEWORK, BENCHMARK, CONFIG_FILE
+# Substitute with envsubst or the submit script before applying.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${JOB_NAME}
+  namespace: cal-poly-kurfess-ljbarker
+  labels:
+    app: agenticbench
+    model: ${MODEL_LABEL}
+    framework: ${FRAMEWORK}
+    benchmark: ${BENCHMARK}
+spec:
+  # Keep completed pod logs for 3 days
+  ttlSecondsAfterFinished: 259200
+  # No retries — each cell is idempotent via skip-completed logic
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: agenticbench
+        # Python 3.12 slim — matches the project's venv requirement
+        image: python:3.12-slim
+        command: ["/bin/bash", "-c"]
+        args:
+          - |
+            set -e
+
+            echo "=== AgenticBench Nautilus Job ==="
+            echo "Model:     ${MODEL}"
+            echo "Framework: ${FRAMEWORK}"
+            echo "Benchmark: ${BENCHMARK}"
+            echo "Node:      $(hostname)"
+            echo "================================="
+
+            # Install system deps
+            apt-get update -qq && apt-get install -y -qq git curl 2>/dev/null
+
+            # Clone the repo
+            git clone --depth 1 https://github.com/ljbarker/AgenticBench.git /app
+            cd /app
+
+            # Install Python deps (crewai requires <3.14, Python 3.12 satisfies this)
+            pip install --quiet -e .
+            pip install --quiet "crewai>=1.0.0" litellm
+
+            # Create results dir on PVC
+            mkdir -p /results
+
+            # Run the experiment
+            python scripts/run_experiments.py \
+              --config ${CONFIG_FILE} \
+              --benchmark ${BENCHMARK} \
+              --framework ${FRAMEWORK} \
+              --data-path /results/data \
+              --db-path /results/experiments_nautilus.db \
+              --log-file /results/logs/${JOB_NAME}.log
+
+            echo "Job complete."
+
+        env:
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agenticbench-api-key
+              key: OPENAI_API_KEY
+
+        volumeMounts:
+        - name: results-pvc
+          mountPath: /results
+
+        resources:
+          requests:
+            memory: "4Gi"
+            cpu: "2"
+          limits:
+            memory: "8Gi"
+            cpu: "4"
+
+      volumes:
+      - name: results-pvc
+        persistentVolumeClaim:
+          claimName: agenticbench-results

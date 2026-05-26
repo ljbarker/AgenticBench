@@ -1,0 +1,114 @@
+# Ollama GPU Deployment — serves local models inside the Nautilus cluster.
+# The AgenticBench experiment jobs connect to this via the ollama-service ClusterIP.
+#
+# GPU selection: requests 1 standard GPU (not A100/H100 which have quota=0).
+# The Ollama container pulls models on first request and caches them on the PVC.
+#
+# Models served (pulled on startup via initContainer):
+#   - qwen2.5:3b   (same as local Windows experiments — direct comparison)
+#   - llama3.2:3b  (same as local Windows experiments — direct comparison)
+#   - qwen2.5:7b   (larger variant — new data point)
+#   - llama3.1:8b  (larger variant — new data point)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  namespace: cal-poly-kurfess-ljbarker
+  labels:
+    app: ollama
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ollama
+  template:
+    metadata:
+      labels:
+        app: ollama
+    spec:
+      # Pull models before starting the server
+      initContainers:
+      - name: pull-models
+        image: ollama/ollama:latest
+        command: ["/bin/bash", "-c"]
+        args:
+          - |
+            set -e
+            # Start ollama in background to allow pulls
+            ollama serve &
+            OLLAMA_PID=$!
+            sleep 5
+            echo "Pulling models..."
+            ollama pull qwen2.5:3b
+            ollama pull llama3.2:3b
+            ollama pull qwen2.5:7b
+            ollama pull llama3.1:8b
+            echo "All models pulled."
+            kill $OLLAMA_PID
+        env:
+        - name: OLLAMA_MODELS
+          value: /models
+        volumeMounts:
+        - name: model-cache
+          mountPath: /models
+        - name: results-pvc
+          mountPath: /results
+        resources:
+          requests:
+            memory: "16Gi"
+            cpu: "4"
+            nvidia.com/gpu: "1"
+          limits:
+            memory: "19200Mi"  # 1.17x
+            cpu: "4800m"       # 1.2x
+            nvidia.com/gpu: "1"
+
+      containers:
+      - name: ollama
+        image: ollama/ollama:latest
+        command: ["ollama", "serve"]
+        ports:
+        - containerPort: 11434
+          name: ollama
+        env:
+        - name: OLLAMA_MODELS
+          value: /models
+        - name: OLLAMA_HOST
+          value: "0.0.0.0:11434"
+        volumeMounts:
+        - name: model-cache
+          mountPath: /models
+        resources:
+          requests:
+            memory: "16Gi"
+            cpu: "4"
+            nvidia.com/gpu: "1"
+          limits:
+            memory: "19200Mi"
+            cpu: "4800m"
+            nvidia.com/gpu: "1"
+
+      volumes:
+      - name: model-cache
+        persistentVolumeClaim:
+          claimName: agenticbench-models
+      - name: results-pvc
+        persistentVolumeClaim:
+          claimName: agenticbench-results
+---
+# ClusterIP Service — experiment jobs reach Ollama at http://ollama-service:11434
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama-service
+  namespace: cal-poly-kurfess-ljbarker
+  labels:
+    app: ollama
+spec:
+  selector:
+    app: ollama
+  ports:
+  - name: ollama
+    port: 11434
+    targetPort: 11434
+  type: ClusterIP

@@ -1,0 +1,47 @@
+# One-time job: download all benchmark data to the shared PVC.
+# Run once before submitting experiment jobs.
+# Nautilus policy: limit/request ratio must be <= 1.2 for both CPU and memory.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: agenticbench-download-data
+  namespace: cal-poly-kurfess-ljbarker
+  labels:
+    app: agenticbench
+spec:
+  ttlSecondsAfterFinished: 86400
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: downloader
+        image: python:3.12-slim
+        command: ["/bin/bash", "-c"]
+        args:
+          - |
+            set -e
+            echo "=== Downloading benchmark data to PVC ==="
+            apt-get update -qq && apt-get install -y -qq git 2>/dev/null
+            git clone --depth 1 https://github.com/ljbarker/AgenticBench.git /app
+            cd /app
+            pip install --quiet datasets huggingface_hub
+            mkdir -p /results/data /results/logs
+            python scripts/download_data.py
+            cp -r data/* /results/data/
+            echo "=== Data download complete ==="
+            ls -la /results/data/
+        volumeMounts:
+        - name: results-pvc
+          mountPath: /results
+        resources:
+          requests:
+            memory: "4Gi"
+            cpu: "2"
+          limits:
+            memory: "4800Mi"   # 1.17x request — within 1.2x limit
+            cpu: "2400m"       # 1.2x request
+      volumes:
+      - name: results-pvc
+        persistentVolumeClaim:
+          claimName: agenticbench-results
