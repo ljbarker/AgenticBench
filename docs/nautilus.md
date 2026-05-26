@@ -492,6 +492,7 @@ Each submitted job:
 
 - Clones the repo from GitHub at runtime (`python:3.12-slim` base image)
 - Installs all dependencies from `requirements.txt`, then installs the package in editable mode (`pip install -e .`), then installs `crewai` and `litellm`
+- Waits up to 30 minutes for benchmark data to appear on the PVC (polls every 30 s, up to 60 attempts) — this ensures jobs don't start before `job-download-data` has finished writing to `/results/data`
 - Runs `scripts/run_experiments.py` for its assigned cell
 - Writes results to `/results/experiments_nautilus.db` on the shared PVC
 - Writes a per-job log to `/results/logs/<job-name>.log`
@@ -558,3 +559,4 @@ python scripts/_extract_results.py  # flat results table for thesis analysis
 | `Error: secret not found` | API key secret missing | Run the `kubectl create secret` command in step 2 |
 | DB write conflicts | Multiple jobs writing simultaneously | The PVC uses `ReadWriteMany` (CephFS); SQLite WAL mode handles concurrent writes |
 | Job completed but no DB row | `run_experiments.py` error | Check `/results/logs/<job-name>.log` via the collector pod |
+| Job stuck in `Running` for 30+ min before experiment starts | `job-download-data` hasn't finished yet | Check its logs; jobs poll for data up to 30 min then proceed regardless |

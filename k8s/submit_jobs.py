@@ -130,6 +130,14 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
                     pip install --quiet -r requirements.txt
                     pip install --quiet -e .
                     pip install --quiet "crewai>=1.0.0" litellm
+                    # Wait for benchmark data to be available on the PVC
+                    echo "Waiting for benchmark data..."
+                    for i in $(seq 1 60); do
+                      if [ -f /results/data/math/math_test.jsonl ] && [ -f /results/data/gsm8k/gsm8k_test.jsonl ]; then
+                        echo "Data ready."; break
+                      fi
+                      echo "  Waiting... ($i/60)"; sleep 30
+                    done
                     mkdir -p /results/logs
                     python scripts/run_experiments.py \\
                       --config {config} \\
@@ -183,7 +191,8 @@ def kubectl_apply(manifest: str, dry_run: bool) -> bool:
     )
     out = (r.stdout + r.stderr).decode().strip()
     print(f"    {out}")
-    return r.returncode == 0
+    # "created" or "unchanged" both mean success
+    return r.returncode == 0 or "unchanged" in out or "created" in out
 
 
 def delete_jobs() -> None:
