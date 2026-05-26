@@ -125,7 +125,7 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
                     set -e
                     echo "=== {model} / {framework} / {benchmark} on $(hostname) ==="
                     apt-get update -qq && apt-get install -y -qq git 2>/dev/null
-                    git clone --depth 1 https://${{GITHUB_PAT}}@github.com/ljbarker/AgenticBench.git /app
+                    git clone --depth 1 https://oauth2:${{GITHUB_PAT}}@github.com/ljbarker/AgenticBench.git /app
                     cd /app
                     pip install --quiet -e .
                     pip install --quiet "crewai>=1.0.0" litellm
@@ -167,8 +167,19 @@ def kubectl_apply(manifest: str, dry_run: bool) -> bool:
         lines = manifest.strip().splitlines()
         print(f"    {lines[3].strip()} ...")  # print the name line
         return True
-    r = subprocess.run(["kubectl", "apply", "-f", "-"],
-                       input=manifest.encode(), capture_output=True)
+    # Include kubelogin plugin path and skip schema validation to avoid
+    # auth token refresh issues when called from a subprocess.
+    kubectl_path = r"C:\Users\Logan\AppData\Local\Microsoft\WinGet\Links\kubectl.exe"
+    krew_path = r"C:\Users\Logan\.krew\bin"
+    import os
+    env = os.environ.copy()
+    env["PATH"] = krew_path + ";" + env.get("PATH", "")
+    r = subprocess.run(
+        [kubectl_path, "apply", "--validate=false", "-f", "-"],
+        input=manifest.encode(),
+        capture_output=True,
+        env=env,
+    )
     out = (r.stdout + r.stderr).decode().strip()
     print(f"    {out}")
     return r.returncode == 0
