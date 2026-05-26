@@ -118,7 +118,7 @@ This downloads all six benchmarks from HuggingFace into `data/`:
 | HotpotQA | hotpotqa/hotpot_qa (distractor, validation) | 7,405 | ~50 MB |
 | 2WikiMultihopQA | voidful/2WikiMultiHopQA (validation, 1k sample) | 1,000 | ~5 MB |
 
-> **Note:** 2WikiMultihopQA is downloaded as a 1,000-record streaming sample to avoid the 682 MB full download.
+> **Note:** 2WikiMultihopQA is downloaded as a 1,000-record streaming sample to avoid the 682 MB full download and keep the Nautilus data-staging Job within its memory request.
 
 ---
 

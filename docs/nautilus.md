@@ -482,7 +482,7 @@ kubectl get jobs -n cal-poly-kurfess-ljbarker -w
 kubectl logs -n cal-poly-kurfess-ljbarker -l job-name=agenticbench-download-data
 ```
 
-This one-time job clones the repo, runs `scripts/download_data.py`, and copies all benchmark data to `/results/data` on the PVC. Experiment jobs poll for `/results/data/math/math_test.jsonl` and `/results/data/gsm8k/gsm8k_test.jsonl` before starting.
+This one-time job clones the repo, runs `scripts/download_data.py`, and copies all benchmark data to `/results/data` on the PVC. The 2WikiMultihopQA step intentionally streams only the first 1,000 validation records so the data-staging Job can stay within modest NRP memory limits instead of materializing the full 682 MB dataset. Experiment jobs poll for `/results/data/math/math_test.jsonl` and `/results/data/gsm8k/gsm8k_test.jsonl` before starting.
 
 **Optional - Start shared Ollama service mode**
 

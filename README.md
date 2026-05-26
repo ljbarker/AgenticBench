@@ -159,6 +159,6 @@ AgenticBench/
 
 - Energy is estimated (not hardware-measured) on Windows and macOS
 - HumanEval code execution is not sandboxed
-- 2WikiMultihopQA uses a 1,000-record streaming sample (full dataset is 682 MB)
+- 2WikiMultihopQA uses a 1,000-record streaming sample (full dataset is 682 MB) so local and Nautilus data setup stay lightweight
 - CrewAI requires Python 3.10–3.13 (not 3.14+)
 - No oracle or human baselines

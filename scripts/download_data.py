@@ -1,4 +1,4 @@
-"""Download all three benchmark datasets from HuggingFace and write them in the
+"""Download all benchmark datasets from HuggingFace and write them in the
 exact formats expected by the AgenticBench benchmark loaders.
 
 Outputs
@@ -17,6 +17,7 @@ data/humaneval/humaneval_test.jsonl
 """
 from __future__ import annotations
 
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -220,18 +221,28 @@ def download_mbpp(data_root: Path) -> None:
 # 2WikiMultihopQA
 # ---------------------------------------------------------------------------
 
+_TWOWIKI_SAMPLE_SIZE = 1_000
+
+
 def download_2wikimultihop(data_root: Path) -> None:
     print("=== 2WikiMultihopQA ===")
-    print("Loading voidful/2WikiMultiHopQA (validation split) from HuggingFace …")
+    print(
+        "Streaming voidful/2WikiMultiHopQA "
+        f"(first {_TWOWIKI_SAMPLE_SIZE:,} validation records) from HuggingFace ..."
+    )
 
-    dataset = load_dataset("voidful/2WikiMultiHopQA", split="validation")
+    dataset = load_dataset(
+        "voidful/2WikiMultiHopQA",
+        split="validation",
+        streaming=True,
+    )
 
     out_dir = data_root / "2wikimultihop"
     _mkdir(out_dir)
     out_file = out_dir / "2wikimultihop_test.json"
 
     records = []
-    for item in dataset:
+    for item in islice(dataset, _TWOWIKI_SAMPLE_SIZE):
         records.append(
             {
                 "_id": item.get("_id") or item.get("id", ""),
@@ -246,6 +257,8 @@ def download_2wikimultihop(data_root: Path) -> None:
 
     print(f"  Written: {out_file}")
     print(f"  Records: {len(records):,}")
+    if len(records) < _TWOWIKI_SAMPLE_SIZE:
+        print(f"  Warning: expected {_TWOWIKI_SAMPLE_SIZE:,} records from stream")
     print(f"  Size:    {_file_size_kb(out_file):.1f} KB")
     print()
 
