@@ -191,8 +191,56 @@ All configs live in `configs/`. Naming convention:
 
 | Prefix | Description |
 |---|---|
-| `macos_*` | Used by the stratified campaign runner |
-| `thesis_*` | Used by the legacy thesis runner |
+| `macos_*` | Used by the stratified campaign runner on Windows/macOS/Linux |
+| `nautilus_*` | Used for Kubernetes cluster runs on NRP Nautilus |
+| `multiagent_*` | Multi-agent (Planner+Executor) cells for the autogen_multiagent framework |
+| `thesis_*` | Legacy configs kept for backward compatibility |
 | `example_config.yaml` | Annotated reference config |
 
 The stratified campaign uses the `macos_*` configs exclusively. The `thesis_*` configs are kept for backward compatibility with `run_stratified_experiments.py`.
+
+### Nautilus cluster configs (`nautilus_*`)
+
+Nautilus configs differ from local configs in three ways:
+
+- `energy_backend: rapl` — Linux cluster nodes expose RAPL hardware counters
+- `api_base: http://ollama-service:11434/v1` — points to the in-cluster Ollama `ClusterIP` service instead of `localhost`
+- `num_trials: 3` — cluster throughput is high enough to run 3 trials even for local models
+
+```yaml
+# nautilus_qwen25_3b_langchain.yaml — qwen2.5:3b via in-cluster Ollama + LangChain
+framework: langchain
+model: qwen2.5:3b
+agent_pattern: react
+temperature: 0.0
+max_iterations: 6
+max_tokens: 4096
+timeout: 120
+num_trials: 3
+energy_backend: rapl
+random_seed: 42
+task_limit: 20
+task_shuffle: true
+api_key: ollama
+api_base: http://ollama-service:11434/v1
+tools:
+  - wikipedia_search
+  - wikipedia_lookup
+  - python_calculator
+benchmark_options: {}
+```
+
+Current Nautilus configs:
+
+| Config file | Model | Framework |
+|---|---|---|
+| `nautilus_qwen25_3b_langchain.yaml` | qwen2.5:3b | langchain |
+| `nautilus_qwen25_3b_autogen.yaml` | qwen2.5:3b | autogen |
+| `nautilus_qwen25_3b_crewai.yaml` | qwen2.5:3b | crewai |
+| `nautilus_qwen25_7b_langchain.yaml` | qwen2.5:7b | langchain |
+| `nautilus_llama32_3b_langchain.yaml` | llama3.2:3b | langchain |
+| `nautilus_llama32_3b_autogen.yaml` | llama3.2:3b | autogen |
+| `nautilus_llama32_3b_crewai.yaml` | llama3.2:3b | crewai |
+| `nautilus_llama31_8b_langchain.yaml` | llama3.1:8b | langchain |
+
+See [nautilus.md](nautilus.md) for the full cluster setup and job submission workflow.
