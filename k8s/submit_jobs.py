@@ -112,6 +112,10 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
           template:
             spec:
               restartPolicy: Never
+              volumes:
+              - name: results-pvc
+                persistentVolumeClaim:
+                  claimName: agenticbench-results
               containers:
               - name: agenticbench
                 image: python:3.12-slim
@@ -143,11 +147,13 @@ def make_job(model: str, framework: str, benchmark: str) -> str:
                 volumeMounts:
                 - name: results-pvc
                   mountPath: /results
-                {resources.strip()}
-              volumes:
-              - name: results-pvc
-                persistentVolumeClaim:
-                  claimName: agenticbench-results
+                resources:
+                  requests:
+                    memory: "4Gi"
+                    cpu: "2"
+                  limits:
+                    memory: "4800Mi"
+                    cpu: "2400m"
     """)
 
 
