@@ -99,6 +99,10 @@ Cluster submission lives in `k8s/submit_jobs.py`. For thesis-grade local-model e
 # Local 3B matrix with per-cell GPU energy measurement
 python k8s/submit_jobs.py --model-set local3b --local-mode gpu-job
 
+# Quick smoke run before launching a full matrix
+python k8s/submit_jobs.py --models qwen2.5:3b --frameworks langchain \
+  --benchmarks humaneval --local-mode gpu-job --task-limit 5 --num-trials 1 --timeout 90
+
 # API model matrix
 python k8s/submit_jobs.py --model-set api
 
@@ -106,7 +110,7 @@ python k8s/submit_jobs.py --model-set api
 python k8s/submit_jobs.py --model-set all --include-multiagent --benchmarks math gsm8k
 ```
 
-The older shared `ollama-service` path remains available with `--local-mode service`, but its per-cell rows exclude the service GPU and should be treated as throughput/correctness evidence rather than local-model energy evidence.
+The older shared `ollama-service` path remains available with `--local-mode service`, but its per-cell rows exclude the service GPU and should be treated as throughput/correctness evidence rather than local-model energy evidence. Runtime overrides (`--task-limit`, `--num-trials`, `--timeout`) are useful for short smoke runs before committing GPU time to the full campaign.
 
 ---
 

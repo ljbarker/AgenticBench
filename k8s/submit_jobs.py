@@ -128,12 +128,75 @@ def wait_for_data_script() -> str:
     """).rstrip()
 
 
-def make_gpu_local_job(model: str, framework: str, benchmark: str) -> str:
+def make_config_patch_script(
+    config: str,
+    *,
+    gpu_local: bool,
+    task_limit: int | None,
+    num_trials: int | None,
+    timeout: int | None,
+) -> str:
+    task_limit_literal = "None" if task_limit is None else str(task_limit)
+    num_trials_literal = "None" if num_trials is None else str(num_trials)
+    timeout_literal = "None" if timeout is None else str(timeout)
+    gpu_local_literal = "True" if gpu_local else "False"
+
+    return textwrap.dedent(f"""\
+        python - <<'PY'
+        from pathlib import Path
+        import yaml
+
+        path = Path("{config}")
+        data = yaml.safe_load(path.read_text()) or {{}}
+
+        if {gpu_local_literal}:
+            data["api_base"] = "http://localhost:11434/v1"
+            data["energy_backend"] = "rapl"
+        if {task_limit_literal} is not None:
+            data["task_limit"] = {task_limit_literal}
+        if {num_trials_literal} is not None:
+            data["num_trials"] = {num_trials_literal}
+        if {timeout_literal} is not None:
+            data["timeout"] = {timeout_literal}
+
+        path.write_text(yaml.safe_dump(data, sort_keys=False))
+        print("Runtime config:", {{
+            "config": str(path),
+            "gpu_local": {gpu_local_literal},
+            "task_limit": data.get("task_limit"),
+            "num_trials": data.get("num_trials"),
+            "timeout": data.get("timeout"),
+            "energy_backend": data.get("energy_backend"),
+            "api_base": data.get("api_base"),
+        }})
+        PY
+    """).rstrip()
+
+
+def make_gpu_local_job(
+    model: str,
+    framework: str,
+    benchmark: str,
+    *,
+    task_limit: int | None,
+    num_trials: int | None,
+    timeout: int | None,
+) -> str:
     name = job_name(model, framework, benchmark, "gpu-job")
     config = CONFIG_MAP[(model, framework)]
     resources = local_gpu_resources(model)
     data_wait = textwrap.indent(wait_for_data_script(), " " * 12)
     resource_yaml = textwrap.indent(resources.rstrip(), " " * 10)
+    config_patch = textwrap.indent(
+        make_config_patch_script(
+            config,
+            gpu_local=True,
+            task_limit=task_limit,
+            num_trials=num_trials,
+            timeout=timeout,
+        ),
+        " " * 12,
+    )
 
     manifest = textwrap.dedent(f"""\
         apiVersion: batch/v1
@@ -210,15 +273,7 @@ def make_gpu_local_job(model: str, framework: str, benchmark: str) -> str:
                     pip install --quiet --timeout 120 --retries 10 -e .
                     pip install --quiet --timeout 120 --retries 10 "crewai>=1.0.0" litellm
 
-                    python - <<'PY'
-                    from pathlib import Path
-                    path = Path("{config}")
-                    text = path.read_text()
-                    text = text.replace("api_base: http://ollama-service:11434/v1", "api_base: http://localhost:11434/v1")
-                    text = text.replace("energy_backend: psutil", "energy_backend: rapl")
-                    path.write_text(text)
-                    PY
-
+        __CONFIG_PATCH__
         __WAIT_FOR_DATA__
                     mkdir -p /results/logs
                     python scripts/run_experiments.py \\
@@ -249,10 +304,24 @@ def make_gpu_local_job(model: str, framework: str, benchmark: str) -> str:
                 resources:
         __RESOURCES__
     """)
-    return manifest.replace("__WAIT_FOR_DATA__", data_wait).replace("__RESOURCES__", resource_yaml)
+    return (
+        manifest
+        .replace("__CONFIG_PATCH__", config_patch)
+        .replace("__WAIT_FOR_DATA__", data_wait)
+        .replace("__RESOURCES__", resource_yaml)
+    )
 
 
-def make_cpu_or_service_job(model: str, framework: str, benchmark: str, local_mode: str) -> str:
+def make_cpu_or_service_job(
+    model: str,
+    framework: str,
+    benchmark: str,
+    local_mode: str,
+    *,
+    task_limit: int | None,
+    num_trials: int | None,
+    timeout: int | None,
+) -> str:
     name = job_name(model, framework, benchmark, local_mode)
     config = CONFIG_MAP[(model, framework)]
     execution = "service" if is_local_model(model) else "api"
@@ -260,6 +329,16 @@ def make_cpu_or_service_job(model: str, framework: str, benchmark: str, local_mo
     resources = cpu_job_resources()
     data_wait = textwrap.indent(wait_for_data_script(), " " * 12)
     resource_yaml = textwrap.indent(resources.rstrip(), " " * 10)
+    config_patch = textwrap.indent(
+        make_config_patch_script(
+            config,
+            gpu_local=False,
+            task_limit=task_limit,
+            num_trials=num_trials,
+            timeout=timeout,
+        ),
+        " " * 12,
+    )
 
     manifest = textwrap.dedent(f"""\
         apiVersion: batch/v1
@@ -309,6 +388,7 @@ def make_cpu_or_service_job(model: str, framework: str, benchmark: str, local_mo
                     pip install --quiet --timeout 120 --retries 10 -r requirements.txt
                     pip install --quiet --timeout 120 --retries 10 -e .
                     pip install --quiet --timeout 120 --retries 10 "crewai>=1.0.0" litellm
+        __CONFIG_PATCH__
         __WAIT_FOR_DATA__
                     mkdir -p /results/logs
                     python scripts/run_experiments.py \\
@@ -336,13 +416,42 @@ def make_cpu_or_service_job(model: str, framework: str, benchmark: str, local_mo
                 resources:
         __RESOURCES__
     """)
-    return manifest.replace("__WAIT_FOR_DATA__", data_wait).replace("__RESOURCES__", resource_yaml)
+    return (
+        manifest
+        .replace("__CONFIG_PATCH__", config_patch)
+        .replace("__WAIT_FOR_DATA__", data_wait)
+        .replace("__RESOURCES__", resource_yaml)
+    )
 
 
-def make_job(model: str, framework: str, benchmark: str, local_mode: str) -> str:
+def make_job(
+    model: str,
+    framework: str,
+    benchmark: str,
+    local_mode: str,
+    *,
+    task_limit: int | None,
+    num_trials: int | None,
+    timeout: int | None,
+) -> str:
     if is_local_model(model) and local_mode == "gpu-job":
-        return make_gpu_local_job(model, framework, benchmark)
-    return make_cpu_or_service_job(model, framework, benchmark, local_mode)
+        return make_gpu_local_job(
+            model,
+            framework,
+            benchmark,
+            task_limit=task_limit,
+            num_trials=num_trials,
+            timeout=timeout,
+        )
+    return make_cpu_or_service_job(
+        model,
+        framework,
+        benchmark,
+        local_mode,
+        task_limit=task_limit,
+        num_trials=num_trials,
+        timeout=timeout,
+    )
 
 
 def kubectl_binary() -> str:
@@ -449,6 +558,9 @@ def main() -> None:
     parser.add_argument("--models", nargs="+")
     parser.add_argument("--frameworks", nargs="+", default=ALL_FRAMEWORKS)
     parser.add_argument("--benchmarks", nargs="+", default=ALL_BENCHMARKS)
+    parser.add_argument("--task-limit", type=int, help="Override config task_limit for submitted jobs.")
+    parser.add_argument("--num-trials", type=int, help="Override config num_trials for submitted jobs.")
+    parser.add_argument("--timeout", type=int, help="Override per-task timeout seconds for submitted jobs.")
     args = parser.parse_args()
 
     if args.delete:
@@ -468,13 +580,28 @@ def main() -> None:
 
     print(f"Submitting {len(cells)} jobs to '{NAMESPACE}'")
     print(f"  local mode: {args.local_mode}")
+    overrides = {
+        "task_limit": args.task_limit,
+        "num_trials": args.num_trials,
+        "timeout": args.timeout,
+    }
+    if any(value is not None for value in overrides.values()):
+        print(f"  overrides: {overrides}")
     if args.dry_run:
         print("[DRY RUN]\n")
 
     ok = failed = 0
     for model, framework, benchmark in cells:
         print(f"  {safe(model)}-{safe(framework)}-{safe(benchmark)}", end=" ")
-        manifest = make_job(model, framework, benchmark, args.local_mode)
+        manifest = make_job(
+            model,
+            framework,
+            benchmark,
+            args.local_mode,
+            task_limit=args.task_limit,
+            num_trials=args.num_trials,
+            timeout=args.timeout,
+        )
         if kubectl_apply(manifest, args.dry_run):
             ok += 1
         else:

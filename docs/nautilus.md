@@ -504,6 +504,10 @@ python k8s/submit_jobs.py --dry-run
 # Submit all local 3B single-agent cells as GPU-local energy jobs
 python k8s/submit_jobs.py --model-set local3b --local-mode gpu-job
 
+# Submit a small smoke run before spending a full GPU allocation
+python k8s/submit_jobs.py --models qwen2.5:3b --frameworks langchain \
+  --benchmarks humaneval --local-mode gpu-job --task-limit 5 --num-trials 1 --timeout 90
+
 # Submit 7B/8B LangChain local cells as GPU-local energy jobs
 python k8s/submit_jobs.py --model-set local7b --local-mode gpu-job
 
@@ -536,6 +540,9 @@ python k8s/submit_jobs.py --delete --delete-execution gpu-job
 | `--models` | from `--model-set` | Restrict to specific models |
 | `--frameworks` | all | Restrict to specific frameworks |
 | `--benchmarks` | all | Restrict to specific benchmarks |
+| `--task-limit` | config value | Override `task_limit` in the cloned config for submitted jobs |
+| `--num-trials` | config value | Override `num_trials` in the cloned config for submitted jobs |
+| `--timeout` | config value | Override per-task timeout seconds in the cloned config for submitted jobs |
 
 Each submitted API/service job:
 
@@ -554,9 +561,9 @@ Each submitted GPU-local job:
 - Uses `ollama/ollama:latest`, starts `ollama serve`, pulls exactly the requested model, then runs AgenticBench in the same container
 - Requests one GPU (`nvidia.com/gpu: "1"`), 16-24 Gi RAM, and 30-45 Gi ephemeral storage depending on model size
 - Uses a per-job `emptyDir` model cache so multiple GPU Jobs do not fight over a `ReadWriteOnce` model PVC
-- Rewrites the cloned config to use `api_base: http://localhost:11434/v1`
+- Rewrites the cloned config to use `api_base: http://localhost:11434/v1`; runtime override flags are applied to the cloned config only
 - Writes results to `/results/experiments_nautilus_gpu.db`
-- Allows the profiler to capture RAPL CPU package energy plus `nvidia-smi` GPU power when both are available
+- Allows the profiler to capture RAPL CPU package energy plus `nvidia-smi` GPU power when both are available; if the node/container does not expose RAPL powercap, the row records `psutil+nvidia-smi` and keeps `is_estimated=True`
 
 ### 11.3 Monitoring jobs
 

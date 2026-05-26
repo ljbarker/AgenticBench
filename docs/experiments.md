@@ -161,6 +161,10 @@ Use `k8s/submit_jobs.py` for Kubernetes-backed experiments on NRP Nautilus. Loca
 # Local 3B single-agent matrix, measured in the same GPU container as Ollama
 python k8s/submit_jobs.py --model-set local3b --local-mode gpu-job
 
+# Smoke test the GPU-local path before launching a full matrix
+python k8s/submit_jobs.py --models qwen2.5:3b --frameworks langchain \
+  --benchmarks humaneval --local-mode gpu-job --task-limit 5 --num-trials 1 --timeout 90
+
 # Larger local models, LangChain first
 python k8s/submit_jobs.py --model-set local7b --local-mode gpu-job
 
@@ -178,6 +182,8 @@ Cluster databases are separated by measurement meaning:
 | `/results/experiments_nautilus_gpu.db` | `--local-mode gpu-job` local Ollama cells | Best local-model energy evidence; benchmark and Ollama share the GPU Job |
 | `/results/experiments_nautilus_service.db` | `--local-mode service` local Ollama cells | Throughput/correctness only; excludes shared Ollama Deployment GPU |
 | `/results/experiments_nautilus.db` | API endpoint cells | Client-side framework/API overhead only |
+
+Use `--task-limit`, `--num-trials`, and `--timeout` for smoke tests or bounded diagnostic runs. GPU-local rows record the actual backend used in system metadata; if RAPL is not exposed by the selected node, the profiler falls back to `psutil+nvidia-smi` and marks CPU energy as estimated while still sampling GPU power with `nvidia-smi`.
 
 See [nautilus.md](nautilus.md) for PVC setup, secrets, monitoring, and result collection.
 
