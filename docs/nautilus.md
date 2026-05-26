@@ -434,7 +434,19 @@ kubectl create secret generic agenticbench-api-key \
 
 All experiment jobs read `OPENAI_API_KEY` from this secret via `secretKeyRef`. Never put the key directly in a manifest.
 
-**Step 3 — Download benchmark data to the PVC**
+**Step 3 — Create the GitHub PAT secret**
+
+```bash
+kubectl create secret generic github-pat \
+  --from-literal=token=<your-github-pat> \
+  -n cal-poly-kurfess-ljbarker
+```
+
+Each experiment job clones the private `ljbarker/AgenticBench` repository at runtime using this token. The token is injected as the `GITHUB_PAT` environment variable via `secretKeyRef` and embedded in the clone URL (`https://$GITHUB_PAT@github.com/...`). Never put the token directly in a manifest.
+
+The PAT needs at minimum `repo` (read) scope. Generate one at GitHub → Settings → Developer settings → Personal access tokens.
+
+**Step 4 — Download benchmark data to the PVC**
 
 ```bash
 kubectl apply -f k8s/job-download-data.yaml
