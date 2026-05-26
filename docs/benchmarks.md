@@ -154,8 +154,8 @@ Provide your complete implementation after the [CODE] tag:
 
 ## HotpotQA
 
-**Source:** Yang et al. (2018) — multi-hop QA  
-**Data file:** `data/hotpotqa/hotpot_dev_distractor_v1.json`  
+**Source:** `hotpotqa/hotpot_qa` distractor validation split (Yang et al., 2018) — multi-hop QA  
+**Data file:** `data/hotpotqa/hotpotqa_test.json`  
 **Records used:** 7,405 (full distractor validation split)
 
 Questions require chaining information across two Wikipedia articles. Question types: bridge, comparison.

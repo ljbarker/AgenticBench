@@ -115,7 +115,7 @@ This downloads all six benchmarks from HuggingFace into `data/`:
 | MATH | EleutherAI/hendrycks_math (test) | 5,000 | ~12 MB |
 | HumanEval | openai_humaneval (test) | 164 | ~1 MB |
 | MBPP | google-research-datasets/mbpp (test) | 500 | ~1 MB |
-| HotpotQA | hotpot_qa (distractor, validation) | 7,405 | ~50 MB |
+| HotpotQA | hotpotqa/hotpot_qa (distractor, validation) | 7,405 | ~50 MB |
 | 2WikiMultihopQA | voidful/2WikiMultiHopQA (validation, 1k sample) | 1,000 | ~5 MB |
 
 > **Note:** 2WikiMultihopQA is downloaded as a 1,000-record streaming sample to avoid the 682 MB full download.

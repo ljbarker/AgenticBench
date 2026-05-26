@@ -5,7 +5,7 @@ Outputs
 -------
 data/hotpotqa/hotpotqa_test.json
     JSON array. Each item: {_id, question, answer}
-    Source: hotpot_qa (distractor config), validation split
+    Source: hotpotqa/hotpot_qa (distractor config), validation split
 
 data/math/math_test.jsonl
     JSONL. Each item: {id, problem, solution, level}
@@ -42,9 +42,11 @@ def _file_size_kb(path: Path) -> float:
 
 def download_hotpotqa(data_root: Path) -> None:
     print("=== HotpotQA ===")
-    print("Loading hotpot_qa (distractor, validation split) from HuggingFace …")
+    print("Loading hotpotqa/hotpot_qa (distractor, validation split) from HuggingFace …")
 
-    dataset = load_dataset("hotpot_qa", "distractor", split="validation")
+    # The legacy un-namespaced dataset id ("hotpot_qa") now fails with newer
+    # huggingface_hub releases, which require namespace/name repository ids.
+    dataset = load_dataset("hotpotqa/hotpot_qa", "distractor", split="validation")
 
     out_dir = data_root / "hotpotqa"
     _mkdir(out_dir)
